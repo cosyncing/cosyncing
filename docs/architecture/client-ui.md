@@ -96,8 +96,23 @@ On wide screens, the session and file tab strips are 32 dp high. The fixed
 Overview icon has a 32 dp square target. Compact session tabs retain 40 dp
 touch targets. Both strips scroll sideways with a mouse wheel. The right
 panel’s **Close all** applies to the current session’s files, artifacts,
-Files and Status tabs. A single **Undo** restores the tabs, their order,
+Files, Status and Changes tabs. A single **Undo** restores the tabs, their order,
 pins and reader modes.
+
+### Changes
+
+**Changes** in the session menu lists every file the loaded messages changed,
+once per file, with its added and removed lines; one turn can be chosen alone.
+An open file keeps its name at the top while its lines scroll. On a phone it is
+a view of its own, on wide screens a tab beside the chat. It reads the messages
+the client already holds and asks the server only for a body the broker stored
+separately, when that file is opened. While tool calls are hidden the client
+keeps no bodies, so the view offers to show them. **Show in chat** leads to the
+step, or to the prompt it answered where steps are hidden.
+
+From 900 dp, with wrapping on, this view and rendered patch files set removed
+lines beside the added ones that follow them (`pairDiffLines`). A change inside
+the chat stays one column.
 
 ### Rows between messages
 
@@ -222,8 +237,8 @@ last tab returns to the overview; closing all tabs offers source-scoped Undo.
 These actions only change the working set and never stop or delete sessions.
 Drafts cross the existing durability barrier before a tab closes. System Back
 dismisses a sheet or drawer first. A document opened from Files returns to the
-Files list. Status, Files, Terminal, Debug and other document previews return
-to chat. An expanded side pane collapses before chat returns to Overview. The
+Files list. Status, Files, Changes, Terminal, Debug and other document
+previews return to chat. An expanded side pane collapses before chat returns to Overview. The
 session tab and draft remain open. On Windows, macOS and Linux, mouse Back
 uses the same navigation path, and Forward restores a view left by mouse Back
 while the server, session and destination still match. Android already turns

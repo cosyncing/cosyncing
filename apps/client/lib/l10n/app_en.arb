@@ -4199,6 +4199,20 @@
   "@sessionTurnTelemetryChildRunsLabel": {
     "description": "Row label for a turn's reported child runs (subagents/workflows)."
   },
+  "sessionViewChanges": "Changes",
+  "sessionChangesTurn": "Conversation turn",
+  "sessionChangesAll": "Whole conversation",
+  "sessionChangesEarlierTurn": "Earlier turn",
+  "sessionChangesOpenAll": "Open all",
+  "sessionChangesCloseAll": "Close all",
+  "sessionChangesNone": "No files changed here.",
+  "sessionChangesLoadedOnly": "Only messages loaded on this device are included. Scroll up in the chat to load earlier ones.",
+  "sessionChangesShowInChat": "Show in chat",
+  "sessionChangesHidden": "The content of this change is not loaded while tool calls are hidden.",
+  "sessionChangesMissing": "The content of this change is not available.",
+  "sessionChangesPartial": "Only part of this change is available.",
+  "sessionChangesTotal": "{count, plural, =1{1 file changed} other{{count} files changed}}",
+  "@sessionChangesTotal": {"placeholders": {"count": {"type": "int"}}},
   "sessionToolDiffEmpty": "No diff content.",
   "@sessionToolDiffEmpty": {
     "description": "Shown when an edit tool reported an empty or unparseable diff."

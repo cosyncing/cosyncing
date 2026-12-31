@@ -65,7 +65,7 @@ Widget _buildDiff(BuildContext context, FileRenderRequest request) {
 /// the same arrangement the source body uses, for the same reason: a per-row
 /// horizontal scroll would destroy the column alignment.
 class _DiffDocument {
-  const _DiffDocument(this.rows, this.longest);
+  _DiffDocument(this.rows, this.longest);
 
   factory _DiffDocument.from(ParsedDiff parsed) {
     final rows = <_DiffRow>[];
@@ -140,6 +140,15 @@ class _DiffDocument {
 
   final List<_DiffRow> rows;
   final int longest;
+
+  /// [rows] with removed lines beside the added ones that follow them.
+  late final List<({_DiffRow? left, _DiffRow? right})> sides = pairDiffLines(
+    rows,
+    (row) => switch (row) {
+      _DiffTextRow(:final line) => line.kind,
+      _ => DiffLineKind.hunkHeader,
+    },
+  );
 }
 
 /// `+++ b/path`, or `--- a/path` when the new side is /dev/null (a deletion).
@@ -211,13 +220,41 @@ class _RenderedDiff extends StatelessWidget {
     // has its own column, so a continued line never reads as a context line.
     if (surface.wrap) {
       return SelectionArea(
-        child: ListView.builder(
-          key: const Key('file-viewer-diff'),
-          controller: surface.vertical,
-          padding: const EdgeInsets.only(top: 8, bottom: 16),
-          itemCount: document.rows.length,
-          itemBuilder: (context, index) =>
-              _wrapped(document.rows[index], tokens, style, extent, advance),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final split = constraints.maxWidth >= kSideBySideWidth;
+            Widget row(_DiffRow row, {bool? old}) =>
+                _wrapped(row, tokens, style, extent, advance, old: old);
+            return ListView.builder(
+              key: const Key('file-viewer-diff'),
+              controller: surface.vertical,
+              padding: const EdgeInsets.only(top: 8, bottom: 16),
+              itemCount: split ? document.sides.length : document.rows.length,
+              itemBuilder: (context, index) {
+                if (!split) return row(document.rows[index]);
+                final (:left, :right) = document.sides[index];
+                if (left != null && left is! _DiffTextRow) return row(left);
+                return IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: left == null
+                            ? const SizedBox.shrink()
+                            : row(left, old: true),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: right == null
+                            ? const SizedBox.shrink()
+                            : row(right, old: false),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
         ),
       );
     }
@@ -267,13 +304,15 @@ class _RenderedDiff extends StatelessWidget {
     );
   }
 
+  /// [old] shows one side with its own numbers only; null shows both.
   Widget _wrapped(
     _DiffRow row,
     AppTokens tokens,
     TextStyle style,
     double extent,
-    double advance,
-  ) {
+    double advance, {
+    bool? old,
+  }) {
     if (row is! _DiffTextRow) {
       return _bodyFor(row, tokens, style, extent, wrap: true);
     }
@@ -285,8 +324,8 @@ class _RenderedDiff extends StatelessWidget {
         children: [
           SelectionContainer.disabled(
             child: SizedBox(
-              width: _diffGutterWidth,
-              child: _gutterFor(row, tokens, style, extent),
+              width: old == null ? _diffGutterWidth : _diffGutterWidth / 2,
+              child: _gutterFor(row, tokens, style, extent, old: old),
             ),
           ),
           SizedBox(
@@ -325,8 +364,9 @@ class _RenderedDiff extends StatelessWidget {
     _DiffRow row,
     AppTokens tokens,
     TextStyle style,
-    double extent,
-  ) {
+    double extent, {
+    bool? old,
+  }) {
     if (row is! _DiffTextRow || row.continuation) {
       return SizedBox(height: extent);
     }
@@ -335,28 +375,22 @@ class _RenderedDiff extends StatelessWidget {
       height: extent,
       child: Row(
         children: [
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: Text(
-                row.line.oldLine?.toString() ?? '',
-                maxLines: 1,
-                style: numbers,
+          for (final number in [
+            if (old ?? true) row.line.oldLine,
+            if (!(old ?? false)) row.line.newLine,
+          ]) ...[
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  number?.toString() ?? '',
+                  maxLines: 1,
+                  style: numbers,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: Text(
-                row.line.newLine?.toString() ?? '',
-                maxLines: 1,
-                style: numbers,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
+            const SizedBox(width: 8),
+          ],
         ],
       ),
     );

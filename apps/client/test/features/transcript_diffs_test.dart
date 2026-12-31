@@ -426,6 +426,135 @@ void main() {
     });
   });
 
+  group('all changes', () {
+    // Absolute and relative names of one file, two turns, a file created by a
+    // change set, and an answer in between.
+    final conversation = [
+      userRow('Wait longer', key: 'u1'),
+      editResult('first', path: '/work/studio/lib/a.dart', diff: _diff),
+      editResult(
+        'set',
+        extra: {
+          'fileChanges': [
+            {
+              'path': 'lib/long.dart',
+              'operation': 'create',
+              'diff': [
+                '@@ -0,0 +1,120 @@',
+                for (var i = 0; i < 120; i++) '+row $i',
+              ].join('\n'),
+            },
+            {'path': 'logo.png', 'operation': 'edit', 'binary': true},
+          ],
+        },
+      ),
+      answerRow('Done, it waits longer.', key: 'a1'),
+      userRow('Name it', key: 'u2'),
+      editResult('second', diff: '@@ -9,1 +10,1 @@\n-unnamed\n+named'),
+      answerRow('It has a name.', key: 'a2'),
+    ];
+    Finder file(String path) => find.byKey(Key('session-changes-file-$path'));
+    final list = find.byKey(const Key('session-changes-list'));
+    Finder line(String text) => find.descendant(
+      of: list,
+      matching: find.text(text, findRichText: true),
+    );
+
+    featureTest('a phone lists every changed file once with its lines, keeps '
+        'the name of an open file in sight, and leads back to the chat', (
+      f,
+    ) async {
+      final app = await openTranscript(
+        f,
+        conversation,
+        viewport: FeatureViewport.phone,
+        deepLink: true,
+      );
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-detail-view-item-changes');
+      expect(
+        find.textContaining(
+          '3 files changed  +123 −2',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(line('a.dart  lib+3 −2'), findsNothing);
+      expect(file('lib/a.dart'), findsOneWidget);
+      expect(file('/work/studio/lib/a.dart'), findsNothing);
+      expect(line('new line'), findsNothing);
+
+      // Both edits of the file, in order.
+      await app.tap(file('lib/a.dart'));
+      expect(
+        app.tester.getTopLeft(line('new line')).dy,
+        lessThan(app.tester.getTopLeft(line('named')).dy),
+      );
+
+      // One review of all files: the name stays while its lines scroll by,
+      // and closing the file leaves the reader at it.
+      await app.tapKey('session-changes-open-all');
+      final far = line('row 100').hitTestable();
+      expect(far, findsNothing);
+      for (var i = 0; i < 20 && far.evaluate().isEmpty; i++) {
+        await app.tester.drag(list, const Offset(0, -300));
+        await app.settle();
+      }
+      expect(far, findsOneWidget);
+      expect(file('lib/long.dart').hitTestable(), findsOneWidget);
+      await app.tap(file('lib/long.dart'));
+      expect(line('row 100'), findsNothing);
+      expect(file('lib/long.dart').hitTestable(), findsOneWidget);
+      expect(
+        find.text('Binary file — no text diff to show.').hitTestable(),
+        findsOneWidget,
+      );
+
+      // One turn alone, and from its edit back to the chat.
+      await app.tapKey('session-changes-turn');
+      await app.tap(find.text('Name it').last);
+      expect(file('lib/long.dart'), findsNothing);
+      expect(line('new line'), findsNothing);
+      expect(line('named'), findsOneWidget);
+      await app.tapKey('session-changes-show-in-chat');
+      expect(list, findsNothing);
+      expect(find.text('It has a name.').hitTestable(), findsOneWidget);
+    });
+
+    featureTest('beside the chat, a wide panel sets removed lines left and '
+        'added ones right; hidden steps lead to the prompt', (f) async {
+      final app = await openTranscript(
+        f,
+        conversation,
+        viewport: FeatureViewport.desktop,
+      );
+      app.tester.view.physicalSize = const Size(2000, 900);
+      await app.settle();
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-detail-view-item-changes');
+      await app.tap(file('lib/a.dart'));
+      Offset at(String text) => app.tester.getTopLeft(line(text));
+      expect(at('old line').dy, lessThan(at('new line').dy));
+
+      await app.tester.drag(
+        find.byKey(const Key('workspace-file-split-sash')),
+        const Offset(-800, 0),
+      );
+      await app.settle();
+      expect(at('old line').dy, at('new line').dy);
+      expect(at('old line').dx, lessThan(at('new line').dx));
+      expect(at('added line').dx, at('new line').dx);
+      expect(line('context line'), findsNWidgets(2));
+
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-tool-visibility-toggle');
+      await app.tap(
+        find.byKey(const Key('session-changes-show-in-chat')).first,
+      );
+      expect(find.text('Wait longer').hitTestable(), findsOneWidget);
+    });
+  });
+
   group('oversized diff bodies', () {
     /// Serves [body] at `/api/sessions/codex/s1/artifact/<name>` and returns the `diffRef` a
     /// broker would put on the tool result, signed with [sig].

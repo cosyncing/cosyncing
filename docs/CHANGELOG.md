@@ -20,6 +20,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   several agents at once and say how many sessions each has. Besides the last days
   they offer the last hour, yesterday, and dates of your own. They stay on when a
   session opens from the phone's drawer.
+- **Changes** in a session's menu, in the phone and browser apps, lists all files the
+  conversation changed with their added and removed lines. Open them one by one or
+  all together, for the whole conversation or one of your messages, and go from a
+  change to its place in the chat. With enough room, old and new lines stand side
+  by side, also in patch files.
 - Settings in the phone and browser apps has a search. It finds a setting by its
   name or explanation and opens its page at that place.
 

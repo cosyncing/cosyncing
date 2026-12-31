@@ -362,7 +362,7 @@ void main() {
     }
   }
 
-  for (final view in ['status', 'files']) {
+  for (final view in ['status', 'files', 'changes']) {
     testWidgets('$view follows the available panel when resizing', (
       tester,
     ) async {
@@ -399,9 +399,7 @@ void main() {
       final container = _container(tester);
       final expected = SessionPanelKey(
         session: _session,
-        kind: view == 'status'
-            ? SessionPanelKind.status
-            : SessionPanelKind.files,
+        kind: SessionPanelKind.values.byName(view),
       );
       expect(
         container

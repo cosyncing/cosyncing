@@ -200,9 +200,21 @@ class SessionDetailPage extends ConsumerStatefulWidget {
   ConsumerState<SessionDetailPage> createState() => _SessionDetailPageState();
 }
 
-/// The session body's five destinations. Chat is primary; the rest are reached
+/// The session body's destinations. Chat is primary; the rest are reached
 /// from the strip's `⋮` menu (Variant C).
-enum _SessionDetailView { chat, status, terminal, files, debug }
+enum _SessionDetailView {
+  chat,
+  status(panel: SessionPanelKind.status),
+  terminal,
+  files(panel: SessionPanelKind.files),
+  changes(panel: SessionPanelKind.changes),
+  debug;
+
+  const _SessionDetailView({this.panel});
+
+  /// The tab that shows this view beside the chat where there is room.
+  final SessionPanelKind? panel;
+}
 
 /// Fixed slot order for the body's view switcher.
 ///
@@ -213,6 +225,7 @@ const List<_SessionDetailView> _kSessionViewOrder = [
   _SessionDetailView.status,
   _SessionDetailView.terminal,
   _SessionDetailView.files,
+  _SessionDetailView.changes,
   _SessionDetailView.debug,
 ];
 
@@ -469,14 +482,13 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
           .valueOrNull
           ?.activeFor(_key);
       if (pane is SessionPanelKey) {
-        _view = pane.kind == SessionPanelKind.status
-            ? _SessionDetailView.status
-            : _SessionDetailView.files;
+        _view = _SessionDetailView.values.firstWhere(
+          (view) => view.panel == pane.kind,
+        );
       }
     } else if (_wasSideAvailable == false &&
         sideAvailable &&
-        (_view == _SessionDetailView.status ||
-            _view == _SessionDetailView.files)) {
+        _view.panel != null) {
       final view = _view;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && (SidePaneScope.maybeOf(context)?.available ?? false)) {
@@ -1305,6 +1317,39 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
     unawaited(transcript._findInSession(_key));
   }
 
+  /// Leads the chat to [edit], or to the [prompt] it answered where tool calls
+  /// are hidden.
+  void _showInChat(AgentMessage edit, AgentMessage? prompt) {
+    final target = ref.read(hideSessionToolsProvider(_key)) ? prompt : edit;
+    final key = target == null ? null : stableTranscriptMessageKey(target);
+    final transcript = _transcriptKey.currentState;
+    if (transcript != null) {
+      if (key != null) transcript._showMessage(key);
+      return;
+    }
+    // The chat is not built while another view is open. It opens where the
+    // reader left it, so that place is moved.
+    final source = _sessionState.source;
+    final registry = ref.read(sessionViewportRegistryProvider.notifier);
+    if (key != null && source != null) {
+      final viewport = SessionViewportKey.forSource(
+        source: source,
+        tool: widget.tool,
+        sessionId: widget.sessionId,
+      );
+      if (registry.membershipGenerationFor(viewport) case final generation?) {
+        registry.capture(
+          key: viewport,
+          membershipGeneration: generation,
+          followTail: false,
+          anchorMessageKey: key,
+          anchorViewportTop: 8,
+        );
+      }
+    }
+    _selectView(_SessionDetailView.chat);
+  }
+
   /// Adds [text] to the draft as a quote, ready for the reply under it.
   ///
   /// Like typing, this only drafts, so an observed session can quote too.
@@ -1642,6 +1687,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
       onPreviewArtifact: _previewArtifact,
       onPreviewFile: _previewSessionFile,
       onDownloadFile: _downloadSessionFile,
+      onShowInChat: _showInChat,
     );
     _sidePanelBinding = binding;
     ref.read(_sidePanelBindingProvider(_key).notifier).state = binding;
@@ -1875,20 +1921,14 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
   void _selectView(_SessionDetailView view) {
     if (!mounted) return;
     final scope = SidePaneScope.maybeOf(context);
-    if ((scope?.available ?? false) &&
-        (view == _SessionDetailView.status ||
-            view == _SessionDetailView.files)) {
-      scope!.expand();
+    final panel = view.panel;
+    if (panel != null && scope != null && scope.available) {
+      scope.expand();
       unawaited(
         ref
             .read(filePanesControllerProvider.notifier)
             .openPane(
-              SessionPanelKey(
-                session: _key,
-                kind: view == _SessionDetailView.status
-                    ? SessionPanelKind.status
-                    : SessionPanelKind.files,
-              ),
+              SessionPanelKey(session: _key, kind: panel),
             ),
       );
       setState(() => _view = _SessionDetailView.chat);
@@ -1907,6 +1947,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
       _SessionDetailView.status => l10n.sessionViewStatus,
       _SessionDetailView.terminal => l10n.sessionViewTerminal,
       _SessionDetailView.files => l10n.sessionViewFiles,
+      _SessionDetailView.changes => l10n.sessionViewChanges,
       _SessionDetailView.debug => l10n.sessionViewDebug,
     };
   }
@@ -3123,6 +3164,19 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                             onPreviewArtifact: _previewArtifact,
                             onPreviewFile: _previewSessionFile,
                             onDownloadFile: _downloadSessionFile,
+                          ),
+                        ),
+                      ),
+                      _viewSlot(
+                        _SessionDetailView.changes,
+                        active: effectiveView,
+                        showTerminalTab: showTerminalTab,
+                        builder: () => _PageTabContent(
+                          bottomPadding: 0,
+                          child: _ChangesPanel(
+                            key: const Key('session-detail-tab-panel-changes'),
+                            sessionKey: _key,
+                            onShowInChat: _showInChat,
                           ),
                         ),
                       ),
