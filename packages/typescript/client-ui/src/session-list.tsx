@@ -63,6 +63,7 @@ type Item = { key: string; section: 'pinned' | 'projects' } | { key: string; not
   // Depth counts from the row that heads this tree. A pin heads its own.
   { key: string; node: RosterNode; depth: number; pin?: Pin };
 const itemKey = (item: Item) => item.key;
+const nothing = new Map<string, boolean>();
 const none: string[] = [];
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
@@ -186,7 +187,8 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
   selected?: string; visible: string[]; open(key: string, beside: boolean): void; menu(target: { key: string; folder?: string }, x: number, y: number): void;
   lift(e: DragEvent, key: string): void; settle(e: DragEvent): void; create?(path: string): void; density: Density; scale: number; loading: boolean; empty: string;
 }) {
-  const [expanded, expand] = useState(new Set<string>());
+  // Subagents show while they work. Opening or closing the list by hand counts from then on.
+  const [lists, setLists] = useState({ filter: '', open: new Map<string, boolean>() });
   const [now, tick] = useState(Date.now);
   // The pin being dragged, and the edge it would land on.
   const carried = useRef<Pin>(undefined);
@@ -202,6 +204,10 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
     const paths = shut.includes(path) ? shut.filter(p => p !== path) : [...shut, path];
     if (filter) narrow({ filter, paths }); else fold(paths);
   }
+  // The lists closed during a search are open again after it, and the search opens those it needs.
+  const [found, setFound] = useState(lists);
+  const expanded = !filter ? lists.open : found.filter === filter ? found.open : nothing;
+  const expand = (open: Map<string, boolean>) => (filter ? setFound : setLists)({ filter, open });
   // A press that slips a few pixels becomes a drag, but was meant as a click.
   const grip = useRef({ x: 0, y: 0 });
   const slipped = (e: DragEvent) => e.dataTransfer.dropEffect === 'none' &&
@@ -217,8 +223,8 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
       if (!node.parent) break;
       const path = folder.replace(/^folder:/, '');
       if (shut.includes(path)) turn(path);
-      const next = new Set(expanded);
-      for (let n: RosterNode | undefined = node.parent; n; n = n.parent) next.add(n.key);
+      const next = new Map(expanded);
+      for (let n: RosterNode | undefined = node.parent; n; n = n.parent) next.set(n.key, true);
       expand(next);
       break;
     }
@@ -233,7 +239,7 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
         const level = node.depth - base;
         if (level > depth) continue;
         depth = level;
-        if (level && !expanded.has(node.parent!.key) && !(filter ? kept.has(node) : node.active)) continue;
+        if (level && !(expanded.get(node.parent!.key) ?? (filter ? kept.has(node) : node.active))) continue;
         items.push({ key: node.key, node, depth: level, pin: level ? undefined : pin });
         depth++;
       }
@@ -309,8 +315,9 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
             onClick={() => create(row.directory!)}><Plus/></button>}</span></div>;
     }
     const { node: { session, key, status, children }, depth } = row;
-    const count = children.filter(child => !pinned.has(child.key)).length;
-    const shown = expanded.has(key);
+    const own = children.filter(child => !pinned.has(child.key));
+    const count = own.length;
+    const shown = expanded.get(key) ?? own.some(child => filter ? kept.has(child) : child.active);
     const label = !count ? undefined : shown ? tr('sessionRosterHideChildren', { count }) : tr('sessionRosterShowChildren', { count });
     return <div className={'session-line' + (depth ? ' child' : row.pin ? ' top' : '') + (status === 'idle' ? ' idle' : '') + (selected === key ? ' selected' : visible.includes(key) ? ' visible' : '') + edge(row)}
       onContextMenu={e => { e.preventDefault(); menu({ key }, e.clientX, e.clientY); }} {...target(row)}
@@ -319,11 +326,7 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
       style={depth ? { paddingLeft: 38 + Math.min(depth - 1, 4) * 12 } : undefined}>
       <button className="session" title={fullTitle(session.title)} aria-current={selected === key || undefined}
         onClick={e => open(key, e.ctrlKey || e.metaKey)}>{depth ? <StatusMark status={status} unread={unread.has(key)}/> : <SessionMark tool={session.tool} status={status} unread={unread.has(key)}/>}<span className="truncate">{session.title || session.id}</span></button>
-      {!!count && <button className="kids" title={label} aria-label={label} aria-expanded={shown} onClick={() => {
-        const next = new Set(expanded);
-        if (shown) next.delete(key); else next.add(key);
-        expand(next);
-      }}><ChevronRight/>{count}</button>}
+      {!!count && <button className="kids" title={label} aria-label={label} aria-expanded={shown} onClick={() => expand(new Map(expanded).set(key, !shown))}><ChevronRight/>{count}</button>}
       {row.pin && <small className="of truncate" title={session.cwd}>{project(session)}</small>}
       {!row.pin && lastActive(session.updatedAt ?? session.createdAt, now)}
       {!depth && <span className="row-tools">{toggle(sessionPin(key), !!row.pin)}</span>}

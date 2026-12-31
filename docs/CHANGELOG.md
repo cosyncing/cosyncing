@@ -47,9 +47,15 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   too.
 - While a session opens, the phone and browser apps say which server they are
   waiting for, and after a few seconds that it is slow to answer.
+- The filters of the desktop app no longer offer the last 30 days. Choose dates for
+  a time further back.
 
 ### Fixed
 
+- In the desktop app, the scroll bar of a conversation moves evenly while you
+  scroll. Folded steps made it leap, and long answers made it crawl.
+- In the desktop app, the arrow of a session closes its list of subagents while
+  they work too, also under Pinned.
 - In the phone and browser apps, the hourly chart on Overview no longer disappears
   when one server is in another time zone. That server is named below the chart
   with its total.

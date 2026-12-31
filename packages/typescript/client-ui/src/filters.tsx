@@ -6,7 +6,7 @@ import { useLens } from './glass';
 
 const day = 86400000;
 const spans = [['', 'Any time'], ['hour', 'Last hour'], ['today', 'Today'], ['yesterday', 'Yesterday'], ['3', 'Last 3 days'],
-  ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['range', 'Choose dates']] as const;
+  ['7', 'Last 7 days'], ['range', 'Choose dates']] as const;
 export type Criteria = { status: string[]; agent: string[]; since: typeof spans[number][0]; from: string; to: string };
 export const noFilters: Criteria = { status: [], agent: [], since: '', from: '', to: '' };
 export const filtering = ({ status, agent, since, from, to }: Criteria) => !!(status.length || agent.length || (since === 'range' ? from || to : since));
