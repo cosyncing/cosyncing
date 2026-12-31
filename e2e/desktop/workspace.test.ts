@@ -1168,6 +1168,10 @@ test('walk the desktop workspace from overview to settings with a draft open', a
     const triggers = '| Trigger | Work |\n|---|---|\n| Startup | Load |\n| Change | Update |';
     const instructions = 'The next step is to check the [watcher](https://example.com/watch) in `src/index.ts`. ' +
       'A full scan costs $5 for $n^2$ comparisons.\n\n```sh\nbun test watcher.test.ts\n```';
+    // Not in the project folder.
+    const plan = join(broker.paths.root, 'notes', 'plan.txt');
+    mkdirSync(join(broker.paths.root, 'notes'), { recursive: true });
+    writeFileSync(plan, 'Read the index\nRebuild on change');
     const answer = introduction + '\n\n---\n\n' + triggers + '\n\n' + instructions;
     const pi = await PiBridgeSession.open(api, broker.paths.root, 'atlas', {
       title: 'Review the search index',
@@ -1177,7 +1181,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         { t: 'tool-call', callId: 'read', name: 'read', args: read },
         { t: 'tool-result', callId: 'read', name: 'read', args: read, result: 'init();\nrebuildIndex();\nwatch(rebuildIndex);' },
         { t: 'tool-result', callId: 'scan', name: 'bash', args: scan, details: { exitCode: 0 },
-          result: '\u001b[32msrc/index.ts\u001b[0m:42:rebuildIndex();\nsrc/index.ts:43:watch(rebuildIndex);' },
+          result: '\u001b[32msrc/index.ts\u001b[0m:42:rebuildIndex();\nsrc/index.ts:43:watch(rebuildIndex);\n' + plan + ':2:Rebuild on change' },
         { t: 'tool-call', callId: 'docs', name: 'lookup_docs', args: { query: 'index refresh', limit: 2 } },
         { t: 'tool-result', callId: 'docs', name: 'lookup_docs', result: { content: [{ type: 'text',
           text: '[{"module":"index","trigger":"Startup"},{"module":"watcher","trigger":"File change"}]' }] } },
@@ -1510,6 +1514,25 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await output.getByText(/src\/index\.ts:42:rebuildIndex/).click({ modifiers: ['ControlOrMeta'], position: { x: 24, y: 5 } });
       await source.locator('mark').waitFor();
       expect(await line()).toBe('42');
+      await button('Close panel').click();
+      const place = await output.evaluate(el => {
+        const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        while (texts.nextNode()) {
+          const at = texts.currentNode.textContent!.indexOf('plan.txt:2');
+          if (at === -1) continue;
+          const name = new Range(), box = el.getBoundingClientRect();
+          name.setStart(texts.currentNode, at);
+          name.setEnd(texts.currentNode, at + 4);
+          const { x, y, width, height } = name.getBoundingClientRect();
+          return { x: x - box.x + width / 2, y: y - box.y + height / 2 };
+        }
+      });
+      await output.click({ modifiers: ['ControlOrMeta'], position: place });
+      await source.getByText('Read the index').waitFor();
+      expect(await line()).toBe('2');
+      // Its folder stays closed.
+      await page.locator('.crumb').getByText('notes/', { exact: false }).waitFor();
+      expect(await page.locator('.crumb').getByRole('button').count()).toBe(0);
       await button('Close panel').click();
       // A file in a reply opens with a click. An address asks first, unless
       // the key says it is meant.

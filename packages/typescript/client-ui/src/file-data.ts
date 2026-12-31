@@ -1,7 +1,7 @@
 import type { BrowserFile, Client, Ref } from '@cosyncing/broker-client';
 import { errorText } from '@cosyncing/client-core';
 import type { Attachment } from './panels';
-import { t } from './i18n';
+import { t, tr } from './i18n';
 
 export type ReaderFile = BrowserFile & { size?: number; limit?: number; originalPath?: string; attachment?: Blob; whole?: Blob; downloadOnly?: boolean; summary?: string };
 export type Transform = { scale: number; x: number; y: number };
@@ -25,9 +25,11 @@ export function mediaType(file: ReaderFile) {
   if (/^(image|video|audio)\//i.test(file.mimeType)) return file.mimeType;
 }
 
+// The path exists or not: the server does not say, as it does not open it.
+export const refused = (e: unknown) => /PATH_ESCAPE|escapes workspace|outside .*workspace/i.test(errorText(e));
 export function readError(e: unknown) {
   const text = errorText(e);
-  return /PATH_ESCAPE|escapes workspace|outside .*workspace/i.test(text) ? t('The server blocked access outside the project folder.') :
+  return refused(e) ? tr('sessionFilesPathOutsideWorkspace') :
     /PATH_SYMLINK|symbolic link/i.test(text) ? t('The server cannot open a symbolic link.') : text;
 }
 const textLimit = 8 * 1024 * 1024, mediaLimit = 64 * 1024 * 1024;

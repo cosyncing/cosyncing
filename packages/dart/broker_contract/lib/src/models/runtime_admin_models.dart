@@ -537,6 +537,12 @@ class BrokerHealthResponse {
     return value is bool ? value : null;
   }
 
+  /// Whether open workspace browsing also opens files outside the workspace.
+  bool get opensFilesAnywhere => switch (raw['features']) {
+    {'httpFilesOutsideWorkspace': true} => true,
+    _ => false,
+  };
+
   /// Overall broker health state.
   final String status;
 

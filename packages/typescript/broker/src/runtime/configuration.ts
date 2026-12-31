@@ -47,6 +47,8 @@ export interface BrokerConfig {
   features?: {
     /** Allow authenticated HTTP clients to browse bounded workspace files. */
     httpWorkspaceBrowsing?: boolean;
+    /** With browsing on, also open single files outside a session's workspace. On unless `false`. */
+    httpFilesOutsideWorkspace?: boolean;
     /**
      * cosyncing's own kill switch for the Claude true-sync mod socket, never Claude's setting.
      * Read when a hold arrives, so flipping it lands within one 20 s poll: the mod keeps
@@ -263,6 +265,7 @@ export function validateBrokerConfig(value: unknown): BrokerConfig {
     features = { ...value.features };
     for (const [field, code] of [
       ['httpWorkspaceBrowsing', 'http-workspace-browsing'],
+      ['httpFilesOutsideWorkspace', 'http-files-outside-workspace'],
       ['httpTranscriptExport', 'http-transcript-export'],
     ] as const) {
       const candidate = value.features[field];

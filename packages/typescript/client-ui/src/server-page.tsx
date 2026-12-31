@@ -76,15 +76,16 @@ function General({ host, account, name, client, facts, reload, alerts, changeAle
   const [problem, fail] = useState('');
   const health = facts?.[0];
   const owner = !!health && health.principal?.kind !== 'peer';
-  const browsing = health?.features?.httpWorkspaceBrowsing;
+  const browsing = health?.features?.httpWorkspaceBrowsing, anywhere = health?.features?.httpFilesOutsideWorkspace;
   return <>
     {facts && <ServerUpdates host={host} account={account} name={name}/>}
     {host.routes && <Addresses account={account} edit={host.routes} proxies={host.proxies}/>}
     {browsing !== undefined && <Group title={tr('settingsWorkspaceBrowsingSection')}>
       <Toggle title={tr('settingsWorkspaceBrowsingTitle')} checked={browsing} disabled={!owner}
-        hint={!owner ? tr('settingsWorkspaceBrowsingOwnerOnly') : browsing ? tr('settingsWorkspaceBrowsingOn') : tr('settingsWorkspaceBrowsingOff')}
+        hint={!owner ? tr('settingsWorkspaceBrowsingOwnerOnly') : browsing ? tr(anywhere ? 'settingsWorkspaceBrowsingOnAnywhere' : 'settingsWorkspaceBrowsingOn') : tr('settingsWorkspaceBrowsingOff')}
         change={enabled => {
-          if (!confirm(enabled ? tr('settingsWorkspaceBrowsingEnableTitle') + '\n\n' + tr('settingsWorkspaceBrowsingEnableBody') :
+          if (!confirm(enabled ? tr('settingsWorkspaceBrowsingEnableTitle') + '\n\n' + tr('settingsWorkspaceBrowsingEnableBody') +
+              (anywhere ? '\n\n' + tr('settingsWorkspaceBrowsingEnableAnywhere') : '') :
             tr('settingsWorkspaceBrowsingDisableTitle') + '\n\n' + tr('settingsWorkspaceBrowsingDisableBody'))) return;
           fail('');
           void client.request('browsing', enabled).then(reload, e => fail(errorText(e)));
@@ -138,6 +139,6 @@ export function ServerPage({ host, account, active, names, rename, choose, back,
       !facts ? !error && <Busy shape="lines"/> :
       tab === 'Agents' ? <AgentSettings client={client} owner={owner}/> :
       tab === 'Storage' ? <ServerStorage name={name} account={account} client={client}/> :
-      owner ? <Devices client={client} origin={account.origin}/> : <p className="hint">{t('Only the owner of the server can manage its devices.')}</p>}
+      owner ? <Devices client={client} origin={account.origin} anywhere={!!facts[0].features?.httpWorkspaceBrowsing && !!facts[0].features.httpFilesOutsideWorkspace}/> : <p className="hint">{t('Only the owner of the server can manage its devices.')}</p>}
   </Server.Provider>;
 }

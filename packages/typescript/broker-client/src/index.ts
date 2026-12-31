@@ -58,7 +58,7 @@ export type Agent = { id: string; displayName: string; canCreateSession?: boolea
   canFork?: boolean; canClone?: boolean; canTranscriptExport?: boolean };
 export type Health = {
   status?: string; machine?: string; principal?: { kind?: string };
-  features?: { httpWorkspaceBrowsing?: boolean; pins?: boolean }; [key: string]: unknown;
+  features?: { httpWorkspaceBrowsing?: boolean; httpFilesOutsideWorkspace?: boolean; pins?: boolean }; [key: string]: unknown;
 };
 // What the reader keeps above the list, in their order.
 export type Pin = { kind: 'session'; tool: string; id: string } | { kind: 'project'; path: string };

@@ -74,6 +74,7 @@ class WorkspaceBrowsingSettingsSection extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref, {
     required bool enabled,
+    required bool anywhere,
   }) async {
     final l10n = AppLocalizations.of(context);
     final confirmed = await showDialog<bool>(
@@ -87,7 +88,10 @@ class WorkspaceBrowsingSettingsSection extends ConsumerWidget {
         content: SelectionArea(
           child: Text(
             enabled
-                ? l10n.settingsWorkspaceBrowsingEnableBody
+                ? [
+                    l10n.settingsWorkspaceBrowsingEnableBody,
+                    if (anywhere) l10n.settingsWorkspaceBrowsingEnableAnywhere,
+                  ].join('\n\n')
                 : l10n.settingsWorkspaceBrowsingDisableBody,
           ),
         ),
@@ -124,6 +128,7 @@ class WorkspaceBrowsingSettingsSection extends ConsumerWidget {
     }
     final l10n = AppLocalizations.of(context);
     final owner = data!.ownerOperationsAvailable;
+    final anywhere = data.health!.opensFilesAnywhere;
     return SettingsSection(
       title: l10n.settingsWorkspaceBrowsingSection,
       child: SettingsSwitchRow(
@@ -131,12 +136,16 @@ class WorkspaceBrowsingSettingsSection extends ConsumerWidget {
         title: l10n.settingsWorkspaceBrowsingTitle,
         subtitle: owner
             ? enabled
-                  ? l10n.settingsWorkspaceBrowsingOn
+                  ? anywhere
+                        ? l10n.settingsWorkspaceBrowsingOnAnywhere
+                        : l10n.settingsWorkspaceBrowsingOn
                   : l10n.settingsWorkspaceBrowsingOff
             : l10n.settingsWorkspaceBrowsingOwnerOnly,
         value: enabled,
         onChanged: owner && !state.isLoading
-            ? (value) => unawaited(_change(context, ref, enabled: value))
+            ? (value) => unawaited(
+                _change(context, ref, enabled: value, anywhere: anywhere),
+              )
             : null,
       ),
     );

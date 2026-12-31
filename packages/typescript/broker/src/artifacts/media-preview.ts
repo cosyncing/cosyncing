@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
-import { DownloadRangeError, ifRangeMatches, parseDownloadRange, prepareSessionDownload } from './fs-browse.ts';
+import { DownloadRangeError, ifRangeMatches, parseDownloadRange, prepareSessionDownload, type FileReach } from './fs-browse.ts';
 import type { WsAuthTicketPrincipal } from '../security/ws-auth-tickets.ts';
 
 /** Deliberately excludes active documents, SVG and arbitrary MIME supplied by a caller. */
@@ -60,11 +60,11 @@ export class MediaPreviewTickets {
   revoke(ticket: string): void { this.tickets.delete(ticket); }
 }
 
-/** Opens the jailed file again on every range; replacement, gate and size checks stay live. */
-export function serveWorkspaceMedia(cwd: string, path: string, request: Request): Response {
+/** Opens the file again on every range; replacement, gate, reach and size checks stay live. */
+export function serveWorkspaceMedia(cwd: string, path: string, request: Request, reach?: FileReach): Response {
   const type = mediaPreviewType(path);
   if (!type) return new Response('Unsupported preview', { status: 415 });
-  const file = prepareSessionDownload(cwd, path, type.maxBytes);
+  const file = prepareSessionDownload(cwd, path, type.maxBytes, reach);
   const headers = new Headers({
     'content-type': type.mimeType,
     'accept-ranges': 'bytes',

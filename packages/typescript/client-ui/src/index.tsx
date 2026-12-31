@@ -1472,7 +1472,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
       if (matches.length === 1 && !more) show(matches[0]!);
       else if (matches.length) choose({ ...at, actions: matches.slice(0, 20).map(match =>
         ({ label: localPath(match.path, session?.cwd), icon: match.type === 'directory' ? <Folder/> : <FileText/>, run: () => show(match) })) });
-      else toast(formatMessage('{file} was not found in this project', { file: file.path }), { ms: 4000 });
+      else toast(formatMessage('{file} was not found', { file: file.path }), { ms: 4000 });
     }).catch(e => fail(errorText(e)));
   }
   const shows = filters[active] ?? (display.finalOnly ? 'answers' : display.hideTools ? 'concise' : 'full');

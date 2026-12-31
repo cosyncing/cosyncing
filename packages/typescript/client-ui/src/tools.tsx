@@ -46,7 +46,7 @@ export function Servers({ host, renew, choose, close }: {
   return <Dialog title={renew ? t('Sign in again') : tr('serversAddTitle')} close={close}>{form}</Dialog>;
 }
 export type Action = { label: string; group?: boolean; hint?: string; shortcut?: string; disabled?: string; run: () => void; icon?: ReactNode };
-export function Devices({ client, origin }: { client: Client; origin: string }) {
+export function Devices({ client, origin, anywhere }: { client: Client; origin: string; anywhere: boolean }) {
   const [error, fail] = useState('');
   const [offer, show] = useState<{ qr: string; expiresAt: string }>();
   const [busy, pending] = useState(false);
@@ -68,7 +68,8 @@ export function Devices({ client, origin }: { client: Client; origin: string }) 
         void client.request('offer', { clientLabel, brokerUrl: origin }).then(show, e => fail(errorText(e))).finally(() => pending(false));
       }}><input name="name" aria-label={t('Device name')} required placeholder={t('Device name')}/>
         <button className="outline" disabled={busy}>{t('Create pairing link')}</button></form>
-      {offer && <div className="setting-form"><p className="hint">{t('Share only with the intended device. Expires')} {new Date(offer.expiresAt).toLocaleTimeString()}.</p>
+      {offer && <div className="setting-form"><p className="hint">{t('Share only with the intended device. Expires')} {new Date(offer.expiresAt).toLocaleTimeString()}.
+        {anywhere && ' ' + t('The device can then open any file the server’s account can read, such as keys in its home folder.')}</p>
         <input aria-label={t('One-time pairing link')} value={offer.qr} readOnly type="password"/>
         <button onClick={() => navigator.clipboard.writeText(offer.qr).catch(e => fail(errorText(e)))}>{t('Copy link')}</button>
         <button onClick={() => { show(undefined); refresh(); }}>{t('Done')}</button></div>}

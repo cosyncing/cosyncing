@@ -39,6 +39,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   copied lines keep their line breaks.
 - Settings in the phone and browser apps has a search. It finds a setting by its
   name or explanation and opens its page at that place.
+- Files anywhere on the server's computer open from a conversation by their path, in
+  all apps, also through links. Folders and the search stay in the project. The
+  server's own folder with its keys stays closed. Devices with file access can then
+  read what the server's account can read; `features.httpFilesOutsideWorkspace: false`
+  in `~/.cosyncing/config.json` turns this off.
 
 ### Changed
 

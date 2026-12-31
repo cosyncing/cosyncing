@@ -2506,6 +2506,7 @@ export type FsRejectCode =
   | 'FS_DOWNLOAD_TOO_LARGE';
 
 export interface FsNodeInfo {
+  /** Workspace-relative, or absolute for a file outside the workspace. */
   path: string;
   type: 'file' | 'directory' | 'other';
   size: number;
@@ -2540,7 +2541,7 @@ export interface FsSearchResult {
 }
 
 export interface FsReadResult {
-  /** Workspace-relative path requested by the client query param `path`. */
+  /** Path of the file: workspace-relative, or absolute outside the workspace. */
   path: string;
   size: number;
   /** Effective byte cap from `maxBytes` or COSYNCING_FS_READ_MAX_BYTES. */

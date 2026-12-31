@@ -347,7 +347,7 @@ class _FilesPanelState extends ConsumerState<_FilesPanel> {
             onOpenEntry: (entry) {
               if (entry.type == 'directory') {
                 _loadPath(entry.path);
-              } else if (entry.type == 'file') {
+              } else if (entry.type == 'file' || entry.type == 'symlink') {
                 unawaited(widget.onPreviewFile(entry));
               }
             },
@@ -661,8 +661,9 @@ class _SessionFileEntryRow extends StatelessWidget {
         key: ValueKey('session-detail-files-name-${entry.path}'),
       ),
       subtitle: SelectableText(_sessionFileEntrySubtitle(l10n, entry)),
-      enabled: !isSymlink,
-      onTap: isDirectory || isFile ? () => onOpenEntry(entry) : null,
+      onTap: isDirectory || isFile || isSymlink
+          ? () => onOpenEntry(entry)
+          : null,
       trailing: isFile
           ? Wrap(
               spacing: 4,
@@ -693,7 +694,7 @@ class _SessionFileEntryRow extends StatelessWidget {
           : isSymlink
           ? Tooltip(
               message: l10n.sessionFilesSymlinkHint,
-              child: const Icon(Icons.link_off_outlined),
+              child: const Icon(Icons.link_outlined),
             )
           : null,
     );
@@ -735,7 +736,7 @@ IconData _iconForSessionFileEntry(FsDirEntry entry) {
   return switch (entry.type) {
     'directory' => Icons.folder_outlined,
     'file' => Icons.insert_drive_file_outlined,
-    'symlink' => Icons.link_off_outlined,
+    'symlink' => Icons.link_outlined,
     _ => Icons.help_outline,
   };
 }

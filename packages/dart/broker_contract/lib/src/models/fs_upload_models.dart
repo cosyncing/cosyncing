@@ -43,7 +43,7 @@ class FsNodeInfo {
     );
   }
 
-  /// Workspace-relative path.
+  /// Workspace-relative path, or an absolute one for a file outside of it.
   final String path;
 
   /// `'file'`, `'directory'`, or `'other'`.
@@ -157,7 +157,7 @@ class FsReadResult {
     );
   }
 
-  /// Workspace-relative path requested by the client query param `path`.
+  /// Path of the file: workspace-relative, or absolute outside the workspace.
   final String path;
 
   /// Full file size in bytes.

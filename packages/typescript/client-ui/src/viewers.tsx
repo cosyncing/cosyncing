@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, 
 import { ChevronRight, Download, ExternalLink, FileArchive, List, Minus, Plus } from 'lucide-react';
 import type { Client, Ref } from '@cosyncing/broker-client';
 import { fileBlob, mediaType, type ReaderFile, type Position, type Transform } from './file-data';
-import { Busy, localPath, Middle } from './common';
+import { Busy, localPath, Middle, outsideProject } from './common';
 import { formatMessage, t, tr } from './i18n';
 import { bytes } from './storage';
 import { Document, type Heading } from './document';
@@ -185,7 +185,7 @@ export function Reader({ file, cwd, position, location, find, client, target, op
   const root = cwd?.split(/[\\/]/).filter(Boolean).pop() || t('Workspace');
   return <>
     <div className="crumb">
-      <div>{[file.attachment ? t('Files from this session') : root, ...parts].map((part, i) =>
+      <div>{outsideProject(path) ? <span><Middle value={path.slice(0, -name.length)}/></span> : [file.attachment ? t('Files from this session') : root, ...parts].map((part, i) =>
         <span key={i}><button aria-label={part} onClick={() => folder(parts.slice(0, i).join('/'))}><Middle value={part}/></button><ChevronRight/></span>)}
         <strong><Middle value={name}/></strong></div>
       {headings.length >= 3 && <label className="outline-list" title={t('Document outline')}><List/>

@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import { Download, Maximize2, Minimize2, PanelLeft, X } from 'lucide-react';
 import type { Client, Ref } from '@cosyncing/broker-client';
 import { errorText, type Row } from '@cosyncing/client-core';
-import { Busy, Middle, useAnswers, download, localPath } from './common';
+import { Busy, Middle, useAnswers, download, localPath, outsideProject } from './common';
 import { changedFiles, type Attachment } from './panels';
 import { fileId, openFiles, showFile, type FileTab, type Leaf } from './layout';
 import { FileTree } from './file-tree';
@@ -159,7 +159,7 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
       <header className="file-head">
         {!tab ? <div className="slot" ref={place}/> : <><button title={t('File tree')} aria-pressed={visible} onClick={() => {
           toggle(!tree);
-          if (!tree) show({ path: tab.artifact ? '' : tab.path.split('/').slice(0, -1).join('/') });
+          if (!tree) show({ path: tab.artifact || outsideProject(tab.path) ? '' : tab.path.split('/').slice(0, -1).join('/') });
         }}><PanelLeft/></button>
         <div role="tablist" aria-label={t('Open files')} onKeyDown={e => {
           let to = index;

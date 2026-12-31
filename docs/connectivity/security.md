@@ -37,6 +37,35 @@ These flags grant the feature to authenticated HTTP clients with the required
 file role; they do not make proxy source addresses trusted. Enable only the
 features the deployment needs.
 
+### Files outside the workspace
+
+With workspace browsing on, a client can also open a single file outside the
+session's workspace by its path: read, download and preview. Folders are listed
+and searched only inside the workspace, and nothing outside it can be written.
+
+> [!IMPORTANT]
+> Every device with the file role can then read whatever the broker's account can
+> read, such as SSH keys and settings in its home folder. Pair only devices you
+> trust with that, or turn it off.
+
+The broker never opens files of its own state folder, which holds the
+credentials that make a device the owner, whichever path or link leads there.
+Only its `inbox` and `session-outbox`, the files sent in conversations, are
+exceptions. On Linux `/proc` stays closed as well. On Windows, network paths are
+refused, except WSL and the share that holds the workspace: looking at one signs
+in to the other computer.
+
+To keep clients inside the workspace, add this to `~/.cosyncing/config.json`
+and run `cosy restart`:
+
+```json
+{
+  "features": {
+    "httpFilesOutsideWorkspace": false
+  }
+}
+```
+
 Before exposing the broker:
 
 - Expose only the proxy or tunnel. Keep cosyncing on `127.0.0.1:7734`; never

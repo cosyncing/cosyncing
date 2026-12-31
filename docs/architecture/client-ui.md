@@ -87,6 +87,11 @@ selected-text menu's **Find file in workspace** action and Ctrl/Cmd-click of a
 selection, or of a file name in any text, use this same flow; an address opens in the
 browser (`transcript_place.dart`). Ordinary prose is not automatically scanned.
 
+An absolute or `~` path outside the workspace opens the same way. The broker answers
+with the file's absolute path, and only then is a path absolute; the client then
+asks for no folder around it. `features.httpFilesOutsideWorkspace` in the broker's
+health says whether the broker does this.
+
 The read-only search API shares the existing file permissions and workspace gate.
 It rejects traversal, skips symlinks and common dependency/cache directories, and
 bounds entries, depth, elapsed time and matches. The UI reports partial results
