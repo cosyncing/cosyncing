@@ -38,6 +38,47 @@ bool _bootstrapAwaitsHistory(SessionDetailBootstrapState bootstrap) {
   return _bootstrapShowsInlineStatus(bootstrap) && !bootstrap.hasFailed;
 }
 
+/// Tells how a wait for the first messages is going: which server it is for,
+/// and whether that server is slow to answer.
+class _BootstrapWait extends ConsumerStatefulWidget {
+  _BootstrapWait({required this.bootstrap, required this.builder})
+    : super(key: ValueKey(bootstrap.attempt));
+
+  final SessionDetailBootstrapState bootstrap;
+  final Widget Function(BuildContext context, String? server, {bool slow})
+  builder;
+
+  @override
+  ConsumerState<_BootstrapWait> createState() => _BootstrapWaitState();
+}
+
+class _BootstrapWaitState extends ConsumerState<_BootstrapWait> {
+  /// Well before the attempt is given up, and longer than a usual answer.
+  static const _slowAfter = Duration(seconds: 5);
+
+  late final Timer _timer;
+  bool _slow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(_slowAfter, () => setState(() => _slow = true));
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(
+    context,
+    ref.watch(activeBrokerProfileProvider)?.displayName,
+    slow: _slow && !widget.bootstrap.hasFailed,
+  );
+}
+
 class _SessionDetailBootstrapSurface extends StatelessWidget {
   const _SessionDetailBootstrapSurface({
     required this.bootstrap,
@@ -55,7 +96,10 @@ class _SessionDetailBootstrapSurface extends StatelessWidget {
   final bool showProgress;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _BootstrapWait(bootstrap: bootstrap, builder: _content);
+
+  Widget _content(BuildContext context, String? server, {bool slow = false}) {
     final l10n = AppLocalizations.of(context);
     final tokens = context.tokens;
     final failed = bootstrap.hasFailed;
@@ -66,7 +110,7 @@ class _SessionDetailBootstrapSurface extends StatelessWidget {
         : failed
         ? l10n.sessionDetailBootstrapFailureTitle
         : l10n.sessionDetailBootstrapLoadingTitle;
-    final body = _bootstrapStatusMessage(l10n, bootstrap);
+    final body = _bootstrapStatusMessage(l10n, bootstrap, server: server);
 
     return SingleChildScrollView(
       child: _ReadableColumn(
@@ -113,6 +157,17 @@ class _SessionDetailBootstrapSurface extends StatelessWidget {
                         color: tokens.textSecondary,
                       ),
                     ),
+                    if (slow && server != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        l10n.sessionDetailBootstrapSlow(server),
+                        key: const Key('session-detail-bootstrap-slow'),
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: tokens.textPrimary,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -146,7 +201,10 @@ class _SessionDetailBootstrapInlineStatus extends StatelessWidget {
   final Future<void> Function() onRetry;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _BootstrapWait(bootstrap: bootstrap, builder: _content);
+
+  Widget _content(BuildContext context, String? server, {bool slow = false}) {
     final l10n = AppLocalizations.of(context);
     final tokens = context.tokens;
     final failed = bootstrap.hasFailed;
@@ -177,6 +235,8 @@ class _SessionDetailBootstrapInlineStatus extends StatelessWidget {
                 child: Text(
                   failed
                       ? _bootstrapStatusMessage(l10n, bootstrap)
+                      : slow && server != null
+                      ? l10n.sessionDetailBootstrapSlowSaved(server)
                       : l10n.sessionDetailBootstrapCachedWaiting,
                   key: const Key('session-detail-bootstrap-inline-message'),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -204,9 +264,16 @@ class _SessionDetailBootstrapInlineStatus extends StatelessWidget {
 
 String _bootstrapStatusMessage(
   AppLocalizations l10n,
-  SessionDetailBootstrapState bootstrap,
-) {
-  if (!bootstrap.hasFailed) return l10n.sessionDetailBootstrapLoadingBody;
+  SessionDetailBootstrapState bootstrap, {
+  String? server,
+}) {
+  if (!bootstrap.hasFailed) {
+    return server == null
+        ? l10n.sessionDetailBootstrapLoadingBody
+        : bootstrap.isWaitingForInitialHistory
+        ? l10n.sessionDetailBootstrapConnected(server)
+        : l10n.sessionDetailBootstrapConnecting(server);
+  }
   return switch (bootstrap.failureSource) {
     SessionDetailBootstrapFailureSource.noProfile =>
       l10n.sessionDetailBootstrapNoProfileBody,

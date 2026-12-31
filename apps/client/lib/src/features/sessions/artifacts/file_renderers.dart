@@ -359,11 +359,16 @@ final Map<String, String> _languageIdByExtension = {
         'storyboard xib entitlements',
     'svg': 'svg',
     'html': 'html htm xhtml',
+    'astro': 'astro',
+    'ejs': 'ejs',
+    'hbs': 'hbs handlebars',
+    'jinja': 'jinja jinja2 j2 twig',
     'vue': 'vue',
     'svelte': 'svelte',
     'css': 'css',
     'scss': 'scss sass',
     'less': 'less',
+    'pcss': 'pcss postcss',
     'c': 'c h',
     'cpp': 'cc cpp cxx hpp hh hxx ino',
     'objc': 'm mm',
@@ -395,6 +400,40 @@ final Map<String, String> _languageIdByExtension = {
     'proto': 'proto',
     'graphql': 'graphql gql',
     'hcl': 'tf tfvars hcl',
+    'asm': 'asm s nasm',
+    'awk': 'awk',
+    'batch': 'bat cmd',
+    'bibtex': 'bib',
+    'cmake': 'cmake',
+    'cuda': 'cu cuh',
+    'elixir': 'ex exs',
+    'erlang': 'erl hrl',
+    'fortran': 'f90 f95 f03 f08',
+    'fsharp': 'fs fsi fsx',
+    'gdscript': 'gd',
+    'glsl': 'glsl vert frag comp',
+    'haskell': 'hs',
+    'hlsl': 'hlsl',
+    'jsonnet': 'jsonnet libsonnet',
+    'julia': 'jl',
+    'just': 'just',
+    'latex': 'tex sty cls ltx',
+    'lisp': 'lisp el clj cljs cljc edn scm',
+    'metal': 'metal',
+    'nim': 'nim nims',
+    'nix': 'nix',
+    'perl': 'pl pm',
+    'prisma': 'prisma',
+    'cython': 'pyx pxd',
+    'solidity': 'sol',
+    'starlark': 'bzl bazel star',
+    'tcl': 'tcl',
+    'verilog': 'sv svh vh',
+    'vb': 'vb vbs',
+    'vhdl': 'vhd vhdl',
+    'vim': 'vim vimrc',
+    'wgsl': 'wgsl',
+    'zig': 'zig zon',
   }.entries)
     for (final extension in extensions.split(' ')) extension: language,
 };
@@ -404,6 +443,7 @@ Set<String> get highlightableFileExtensions =>
     _languageIdByExtension.keys.toSet();
 
 const Map<String, String> _languageIdByBasename = {
+  'cmakelists.txt': 'cmake',
   'dockerfile': 'dockerfile',
   'containerfile': 'dockerfile',
   'makefile': 'makefile',
@@ -412,6 +452,11 @@ const Map<String, String> _languageIdByBasename = {
   'gemfile': 'ruby',
   'rakefile': 'ruby',
   'podfile': 'ruby',
+  'vagrantfile': 'ruby',
+  'brewfile': 'ruby',
+  'justfile': 'just',
+  'go.mod': 'gomod',
+  'go.work': 'gomod',
   'pipfile': 'toml',
   'cargo.lock': 'toml',
   'poetry.lock': 'toml',
@@ -419,16 +464,18 @@ const Map<String, String> _languageIdByBasename = {
   'pubspec.lock': 'yaml',
 };
 
-/// Whole file names the code renderer claims, where the extension says nothing.
+/// Whole file names the code renderer claims, where the extension says too
+/// little.
 Set<String> get highlightableFileBasenames =>
     _languageIdByBasename.keys.toSet();
 
 /// Picks the renderer for one file, in the order a user can predict.
 ///
-/// 1. an explicit user pin, 2. the longest matching extension, 3. an exact MIME
-/// match — but never off `application/octet-stream`, which the broker guesses
-/// for most source, 4. an exact basename, for extensionless files,
-/// 5. [fallbackId], which is always registered and never fails.
+/// 1. an explicit user pin, 2. an exact file name, which says more than an
+/// extension does (`CMakeLists.txt`), 3. the longest matching extension,
+/// 4. an exact MIME match — but never off `application/octet-stream`, which the
+/// broker guesses for most source, 5. [fallbackId], which is always registered
+/// and never fails.
 ///
 /// Ties break `plugin > built-in`: a plugin outranking a built-in is what
 /// "tunable" means, and the header names the winner with a one-tap switch,
@@ -450,6 +497,11 @@ FileRendererDescriptor resolveFileRenderer(
 
   final name = path.split('/').last.toLowerCase();
   final candidates = <FileRendererDescriptor>[];
+
+  for (final entry in registry) {
+    if (entry.basenames.contains(name)) candidates.add(entry);
+  }
+  if (candidates.isNotEmpty) return _preferred(candidates);
 
   // Longest extension first, so `.tar.gz` outranks `.gz`.
   var best = 0;
@@ -473,11 +525,6 @@ FileRendererDescriptor resolveFileRenderer(
     }
     if (candidates.isNotEmpty) return _preferred(candidates);
   }
-
-  for (final entry in registry) {
-    if (entry.basenames.contains(name)) candidates.add(entry);
-  }
-  if (candidates.isNotEmpty) return _preferred(candidates);
 
   return fallback;
 }

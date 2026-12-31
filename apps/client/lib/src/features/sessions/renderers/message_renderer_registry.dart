@@ -22,6 +22,7 @@ import 'package:cosyncing_client/src/features/sessions/transcript/tool_presentat
 import 'package:cosyncing_client/src/features/sessions/transcript/tool_row_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/transcript_file_resolution.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/transcript_steps.dart';
+import 'package:cosyncing_client/src/features/settings/controller/conversation_display_controller.dart';
 import 'package:cosyncing_client/src/formatting/file_size.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';

@@ -283,6 +283,156 @@ removed:-old
 added:+new
 ''',
   ),
+  // One per rule the general reader gained: primes that are not quotes,
+  // comments that must start their line, and multi-line marks of their own.
+  'haskell': (
+    '''
+{- a "quote"
+   more -}
+module Main where -- why
+sum' :: [Int] -> Int
+sum' xs = foldl' (+) 0 xs ++ show 'a' ''',
+    """
+comment:{- a "quote"
+comment:more -}
+keyword:module type:Main keyword:where comment:-- why
+type:Int type:Int
+number:0 string:'a'""",
+  ),
+  'matlab': (
+    '''
+function y = fit(x) % why
+  y = x' * [1 2]' + size('a b', 1);
+end''',
+    '''
+keyword:function name:fit comment:% why
+number:1 number:2 name:size string:'a b' number:1
+keyword:end''',
+  ),
+  'verilog': (
+    '''
+module top(input clk); // why
+  assign y = 8'hFF & {a, "s"};
+endmodule''',
+    '''
+keyword:module name:top keyword:input comment:// why
+keyword:assign number:8 string:"s"
+keyword:endmodule''',
+  ),
+  'batch': (
+    '''
+@echo off
+REM it's "nothing"
+if "%1"=="" goto :end
+:: also nothing
+call build.cmd''',
+    '''
+type:@echo
+comment:REM it's "nothing"
+keyword:if string:"%1" string:"" keyword:goto
+comment::: also nothing
+keyword:call''',
+  ),
+  'vb': (
+    '''
+Dim n As Integer = 3 ' why
+Rem not code
+Return "it's"''',
+    '''
+keyword:Dim keyword:As type:Integer number:3 comment:' why
+comment:Rem not code
+keyword:Return string:"it's"''',
+  ),
+  'vim': (
+    '''
+" a comment
+let g:name = "value"
+set number''',
+    '''
+comment:" a comment
+keyword:let string:"value"
+keyword:set''',
+  ),
+  'asm': (
+    '''
+# a comment
+loop: mov x0, #16 ; why
+  add x1, x0, 0x1F''',
+    '''
+comment:# a comment
+name:loop keyword:mov number:16 comment:; why
+keyword:add number:0x1F''',
+  ),
+  'nix': (
+    '''
+{ pkgs, ... }: let name = "a"; in {
+  script = ''
+    echo # not a comment
+  '';  # why
+}''',
+    """
+keyword:let name:name string:"a" keyword:in
+name:script string:''
+string:echo # not a comment
+string:'' comment:# why
+""",
+  ),
+  'elixir': (
+    '''
+defmodule App do
+  @doc """
+  Runs it.
+  """
+  def run(name: n), do: n # why
+end''',
+    '''
+keyword:defmodule type:App keyword:do
+type:@doc string:"""
+string:Runs it.
+string:"""
+keyword:def name:run name:name name:do comment:# why
+keyword:end''',
+  ),
+  'cmake': (
+    '''
+#[[ a
+long ]]
+project(app VERSION 1.2) # why
+if(NOT DEFINED X)
+  set(X "a;b")
+endif()''',
+    '''
+comment:#[[ a
+comment:long ]]
+keyword:project number:1.2 comment:# why
+keyword:if keyword:NOT keyword:DEFINED
+keyword:set string:"a;b"
+keyword:endif''',
+  ),
+  'latex': (
+    r'''
+\begin{align*} % why
+  E = mc^2 \label{eq:one}
+\end{align*}
+Text with \textbf{10 words}.''',
+    r'''
+keyword:\begin type:{align*} comment:% why
+name:E number:2 keyword:\label
+keyword:\end type:{align*}
+keyword:\textbf number:10''',
+  ),
+  'bibtex': (
+    '''
+@article{key2020,
+  author = {A. Name},
+  year = 2020
+}''',
+    '''
+keyword:@article
+name:author
+name:year number:2020
+''',
+  ),
 };
 
 void main() {

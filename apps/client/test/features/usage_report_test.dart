@@ -258,11 +258,19 @@ void main() {
       zone = 'Europe/London';
       await app.tapKey('server-usage-refresh');
       // Another time zone still counts, under its own name. Its hours do not
-      // line up, so there is no hourly chart.
+      // line up, so the chart keeps the other server's and names this one.
       await app.waitFor(find.textContaining('Europe/London'));
       expect(coverage(2), findsOneWidget);
       expect(find.text('309'), findsOneWidget);
-      expect(find.text(en.serverUsageHours), findsNothing);
+      expect(find.text(en.serverUsageHours), findsOneWidget);
+      expect(
+        find.text(
+          en.serverUsageHoursOthers('Lab · 205 · Europe/London'),
+        ),
+        findsOneWidget,
+      );
+      await app.tap(find.byTooltip(en.serverPreviousHour));
+      expect(find.textContaining('09:00 · 104'), findsOneWidget);
       zone = 'Australia/Perth';
       second.cachedAt = now
           .subtract(const Duration(minutes: 6))

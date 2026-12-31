@@ -25,6 +25,7 @@ void main() {
       _stub('tarball', extensions: {'tar.gz'}),
       _stub('csv', extensions: {'csv'}, mimeTypes: {'text/csv'}),
       _stub('shell', basenames: {'dockerfile'}),
+      _stub('build', basenames: {'table.csv'}),
       _stub('plain'),
     ];
 
@@ -56,6 +57,8 @@ void main() {
 
     test('an extensionless file falls to its basename', () {
       expect(resolve('build/Dockerfile').id, 'shell');
+      // A whole name says more than an extension, as in `CMakeLists.txt`.
+      expect(resolve('build/Table.csv').id, 'build');
     });
 
     test('the fallback is reached rather than an exception', () {
@@ -103,6 +106,7 @@ void main() {
       expect(fileLanguageIdFor('Dockerfile'), 'dockerfile');
       expect(fileLanguageIdFor('build/Makefile'), 'makefile');
       expect(fileLanguageIdFor('Cargo.lock'), 'toml');
+      expect(fileLanguageIdFor('src/CMakeLists.txt'), 'cmake');
     });
 
     test('returns null rather than guessing', () {

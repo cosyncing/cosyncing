@@ -1115,8 +1115,8 @@ class _FileViewerPaneState extends State<FileViewerPane> {
     );
   }
 
-  /// Whether the face on screen may wrap. A rendered view reflows on its own,
-  /// and a wrapped diff is a broken diff.
+  /// Whether the face on screen may wrap. A rendered document reflows on its
+  /// own; JSON and patches are lines and wrap like source.
   bool _wraps(FileRendererDescriptor descriptor) =>
       _mode == FileViewMode.source || descriptor.wrapsRendered;
 

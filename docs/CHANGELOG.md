@@ -11,6 +11,27 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- In the phone and browser apps, more kinds of file have code colors, among them
+  Haskell, Elixir, Julia, Zig, Nix, Solidity, Verilog, shaders, CMake, batch files,
+  LaTeX and templates.
+
+### Changed
+
+- In the phone and browser apps, long lines in a file change continue below
+  instead of running off the side. **Wrap lines** beside Copy puts them back on one
+  line, and the app remembers the choice. It works for patches in the file viewer
+  too.
+- While a session opens, the phone and browser apps say which server they are
+  waiting for, and after a few seconds that it is slow to answer.
+
+### Fixed
+
+- In the phone and browser apps, the hourly chart on Overview no longer disappears
+  when one server is in another time zone. That server is named below the chart
+  with its total.
+
 ## 0.17.0 — 2026-12-31
 
 ### Added

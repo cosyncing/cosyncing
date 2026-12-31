@@ -316,30 +316,50 @@ void main() {
       await app.elapse(const Duration(seconds: 6));
     }, platform: TargetPlatform.iOS);
 
-    featureTest('diff lines do not wrap, scroll horizontally as one unit and '
-        'are selectable', (f) async {
+    featureTest('long lines continue below their own text; the button puts '
+        'them on one line that scrolls sideways, and the choice is kept', (
+      f,
+    ) async {
+      final wide = 'x' * 400;
+      final minified = 'y' * 9000;
       final app = await openTranscript(f, [
-        editResult('wide', diff: '@@ -1,1 +1,2 @@\n short\n+${'x' * 400}'),
+        editResult(
+          'wide',
+          diff: '@@ -1,1 +1,3 @@\n short\n+$wide\n+$minified',
+        ),
+        editResult('next', diff: '@@ -1,1 +1,2 @@\n other\n+$wide'),
       ]);
       await app.toggleTool('wide');
-      expect(
-        find.byWidgetPredicate((w) => w is Text && w.softWrap == false),
-        findsWidgets,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('tool-diff-view')),
-          matching: find.byWidgetPredicate(
-            (w) =>
-                w is SingleChildScrollView &&
-                w.scrollDirection == Axis.horizontal,
-          ),
+      final sideways = find.descendant(
+        of: find.byKey(const Key('tool-diff-view')),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is SingleChildScrollView &&
+              w.scrollDirection == Axis.horizontal,
         ),
-        findsOneWidget,
       );
+      final short = app.tester.getSize(find.text('short')).height;
+      expect(sideways, findsNothing);
+      expect(
+        app.tester.getSize(find.text(wide)).height,
+        greaterThan(2 * short),
+      );
+      // A generated line is cut, so what follows it stays in reach.
+      expect(
+        app.tester.getSize(find.text(minified)).height,
+        lessThan(13 * short),
+      );
+
+      await app.tapKey('tool-diff-wrap');
+      expect(sideways, findsOneWidget);
+      expect(app.tester.getSize(find.text(wide)).height, short);
+      expect(app.tester.getSize(find.text(minified)).height, short);
+      await app.toggleTool('wide');
+      await app.toggleTool('next');
+      expect(sideways, findsOneWidget);
       expect(
         find.ancestor(
-          of: find.text('short'),
+          of: find.text('other'),
           matching: find.byType(SelectionArea),
         ),
         findsWidgets,
@@ -393,8 +413,9 @@ void main() {
       // A transcript that follows its tail stays on the tail as the diff
       // grows, so the proving drag goes back up into history.
       expect(before, closeTo(position.maxScrollExtent, 32));
-      await app.tester.drag(
-        find.byKey(const Key('tool-diff-view')),
+      final diff = app.tester.getRect(find.byKey(const Key('tool-diff-view')));
+      await app.tester.dragFrom(
+        diff.bottomCenter - const Offset(0, 60),
         const Offset(0, 200),
       );
       await app.settle();
