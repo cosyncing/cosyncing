@@ -18,6 +18,82 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// Asks for a new title of a session and sends it to its server.
+Future<void> renameSession(
+  BuildContext context, {
+  required String tool,
+  required String sessionId,
+  required String title,
+}) async {
+  final ref = ProviderScope.containerOf(context, listen: false);
+  final source = RosterSource.of(ref.read(activeBrokerProfileProvider));
+  final l10n = AppLocalizations.of(context);
+  if (source == null) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(l10n.sessionRenameRequiresServer)));
+    return;
+  }
+  bool current() =>
+      context.mounted &&
+      RosterSource.of(ref.read(activeBrokerProfileProvider)) == source;
+  final next = await WebHandoffParticipants.instance.holdOpen(
+    () => showDialog<String>(
+      context: context,
+      builder: (_) => _RenameDialog(
+        initial: knownSessionTitle([title], sessionId: sessionId) ?? '',
+      ),
+    ),
+  );
+  if (next == null || !current()) return;
+  var message = l10n.sessionRenameRejected;
+  try {
+    final client = await ref.read(brokerClientProvider.future);
+    if (!current()) return;
+    if (client == null) {
+      message = l10n.sessionRenameRequiresServer;
+    } else {
+      final result = await client.renameSession(
+        tool,
+        sessionId,
+        next.trim().isEmpty ? null : next.trim(),
+      );
+      if (!current()) return;
+      if (result.ok) {
+        final accepted = result.session?.title ?? result.title ?? next.trim();
+        final pending = result.session?.titlePending ?? false;
+        ref
+            .read(sessionListControllerProvider.notifier)
+            .renameSessionTitle(tool, sessionId, accepted, pending: pending);
+        if (!pending) await ref.read(openSessionsControllerProvider.future);
+        if (!current()) return;
+        if (!pending) {
+          ref
+              .read(openSessionsControllerProvider.notifier)
+              .renameSessionTitle(tool, sessionId, accepted);
+        }
+        final provider = sessionDetailControllerProvider(
+          SessionDetailKey(tool: tool, sessionId: sessionId),
+        );
+        if (ref.exists(provider)) {
+          ref
+              .read(provider.notifier)
+              .acceptRenamedTitle(source, accepted, pending: pending);
+        }
+        message = l10n.sessionRenameSucceeded;
+      }
+    }
+  } on BrokerException {
+    message = l10n.sessionRenameRejected;
+  } on Object {
+    message = l10n.failureLeadRenameSession;
+  }
+  if (!context.mounted || !current()) return;
+  ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(message)));
+}
+
 /// Rename for tabs; Rename and Hide/Unhide actions for roster rows.
 class SessionRenameRegion extends StatelessWidget {
   /// Adds right-click, long-press and accessible rename to [child].
@@ -45,75 +121,12 @@ class SessionRenameRegion extends StatelessWidget {
   /// Roster context; tabs retain their existing rename-only behavior.
   final SessionInfo? session;
 
-  Future<void> _rename(BuildContext context) async {
-    final ref = ProviderScope.containerOf(context, listen: false);
-    final source = RosterSource.of(ref.read(activeBrokerProfileProvider));
-    final l10n = AppLocalizations.of(context);
-    if (source == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l10n.sessionRenameRequiresServer)));
-      return;
-    }
-    bool current() =>
-        context.mounted &&
-        RosterSource.of(ref.read(activeBrokerProfileProvider)) == source;
-    final next = await WebHandoffParticipants.instance.holdOpen(
-      () => showDialog<String>(
-        context: context,
-        builder: (_) => _RenameDialog(
-          initial: knownSessionTitle([title], sessionId: sessionId) ?? '',
-        ),
-      ),
-    );
-    if (next == null || !current()) return;
-    var message = l10n.sessionRenameRejected;
-    try {
-      final client = await ref.read(brokerClientProvider.future);
-      if (!current()) return;
-      if (client == null) {
-        message = l10n.sessionRenameRequiresServer;
-      } else {
-        final result = await client.renameSession(
-          tool,
-          sessionId,
-          next.trim().isEmpty ? null : next.trim(),
-        );
-        if (!current()) return;
-        if (result.ok) {
-          final accepted = result.session?.title ?? result.title ?? next.trim();
-          final pending = result.session?.titlePending ?? false;
-          ref
-              .read(sessionListControllerProvider.notifier)
-              .renameSessionTitle(tool, sessionId, accepted, pending: pending);
-          if (!pending) await ref.read(openSessionsControllerProvider.future);
-          if (!current()) return;
-          if (!pending) {
-            ref
-                .read(openSessionsControllerProvider.notifier)
-                .renameSessionTitle(tool, sessionId, accepted);
-          }
-          final provider = sessionDetailControllerProvider(
-            SessionDetailKey(tool: tool, sessionId: sessionId),
-          );
-          if (ref.exists(provider)) {
-            ref
-                .read(provider.notifier)
-                .acceptRenamedTitle(source, accepted, pending: pending);
-          }
-          message = l10n.sessionRenameSucceeded;
-        }
-      }
-    } on BrokerException {
-      message = l10n.sessionRenameRejected;
-    } on Object {
-      message = l10n.failureLeadRenameSession;
-    }
-    if (!context.mounted || !current()) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
+  Future<void> _rename(BuildContext context) => renameSession(
+    context,
+    tool: tool,
+    sessionId: sessionId,
+    title: title,
+  );
 
   Future<void> _actions(BuildContext context, [Offset? position]) async {
     final info = session;

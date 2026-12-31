@@ -57,6 +57,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   too.
 - While a session opens, the phone and browser apps say which server they are
   waiting for, and after a few seconds that it is slow to answer.
+- On a phone, hold a tab briefly and move it to change the order. Hold it longer to
+  rename the session. Long titles leave room for the next tab.
 
 ### Fixed
 

@@ -2904,6 +2904,9 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                     onSelect: (key) =>
                         unawaited(_selectOpenSession(key, openSessions.refs)),
                     onClose: (key) => unawaited(_closeOpenSession(key)),
+                    onReorder: (from, to) => ref
+                        .read(openSessionsControllerProvider.notifier)
+                        .reorder(from, to),
                     onCloseSelected: _closeSessionFromShortcut,
                   ),
                 if (!(showSinglePaneSessionStrip &&

@@ -82,13 +82,14 @@ void main() {
               buttons: kSecondaryMouseButton,
               kind: PointerDeviceKind.mouse,
             );
+          } else if (gesture == 'long click') {
+            await tester.longPress(tab, kind: PointerDeviceKind.mouse);
           } else {
-            await tester.longPress(
-              tab,
-              kind: gesture == 'long click'
-                  ? PointerDeviceKind.mouse
-                  : PointerDeviceKind.touch,
-            );
+            // A shorter hold lifts the tab to move it.
+            final finger = await tester.startGesture(tester.getCenter(tab));
+            await tester.pump(const Duration(milliseconds: 500));
+            await tester.pump(const Duration(milliseconds: 500));
+            await finger.up();
           }
           await tester.pumpAndSettle();
           expect(find.byType(AlertDialog), findsOneWidget);

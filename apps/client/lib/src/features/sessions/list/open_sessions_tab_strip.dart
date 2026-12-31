@@ -228,6 +228,7 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                                       key: Key('open-session-tab-${ref.key}'),
                                       ref: ref,
                                       selected: ref.key == widget.activeKey,
+                                      alone: refs.length == 1,
                                       grouped: this.ref
                                           .watch(
                                             workspaceTabSelectionProvider(
@@ -256,16 +257,25 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                                   ),
                                   itemCount: refs.length,
                                   onReorderItem: reorder,
-                                  proxyDecorator: (child, index, animation) =>
-                                      child,
+                                  proxyDecorator: liftedWorkspaceTab,
                                   itemBuilder: (context, index) {
                                     final ref = refs[index];
                                     return WorkspaceTabReorderListener(
                                       key: Key('open-session-tab-${ref.key}'),
                                       index: index,
+                                      onTap: () => _selectTab(ref.key),
+                                      onHold: () => unawaited(
+                                        renameSession(
+                                          this.context,
+                                          tool: ref.tool,
+                                          sessionId: ref.id,
+                                          title: ref.title,
+                                        ),
+                                      ),
                                       child: _Tab(
                                         ref: ref,
                                         selected: ref.key == widget.activeKey,
+                                        alone: refs.length == 1,
                                         grouped: this.ref
                                             .watch(
                                               workspaceTabSelectionProvider(
@@ -523,6 +533,7 @@ class _Tab extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.onClose,
+    this.alone = false,
     this.grouped = false,
     this.promptTarget = false,
     this.showLiveStatus = true,
@@ -533,6 +544,9 @@ class _Tab extends StatelessWidget {
   final SessionRef ref;
   final bool selected;
   final bool grouped;
+
+  /// Whether no other tab needs room beside this one.
+  final bool alone;
   final bool showLiveStatus;
   final bool unreadCompletion;
 
@@ -595,9 +609,12 @@ class _Tab extends StatelessWidget {
             hoverColor: tokens.surface2,
             child: Container(
               constraints: BoxConstraints(
-                maxWidth: compact
+                maxWidth: !compact
+                    ? 240
+                    : alone
                     ? MediaQuery.sizeOf(context).width - 140
-                    : 240,
+                    // A long title leaves room for the next tab.
+                    : (MediaQuery.sizeOf(context).width * .42).clamp(148, 240),
               ),
               padding: EdgeInsets.only(
                 left: compact ? 8 : 12,
@@ -637,21 +654,23 @@ class _Tab extends StatelessWidget {
                       const SizedBox(width: 4),
                       SizedBox.square(
                         dimension: closeExtent,
-                        child: IconButton(
-                          key: Key('open-session-tab-close-${ref.key}'),
-                          onPressed: onClose,
-                          icon: const StrokeIcon(StrokeGlyph.close, size: 14),
-                          tooltip: l10n.close,
-                          color: tokens.textTertiary,
-                          style: IconButton.styleFrom(
-                            padding: EdgeInsets.zero,
-                            visualDensity: VisualDensity.standard,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            minimumSize: Size.square(closeExtent),
-                            maximumSize: Size.square(closeExtent),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                tokens.radiusSm,
+                        child: WorkspaceTabButton(
+                          child: IconButton(
+                            key: Key('open-session-tab-close-${ref.key}'),
+                            onPressed: onClose,
+                            icon: const StrokeIcon(StrokeGlyph.close, size: 14),
+                            tooltip: l10n.close,
+                            color: tokens.textTertiary,
+                            style: IconButton.styleFrom(
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.standard,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              minimumSize: Size.square(closeExtent),
+                              maximumSize: Size.square(closeExtent),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  tokens.radiusSm,
+                                ),
                               ),
                             ),
                           ),

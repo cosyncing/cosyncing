@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';
@@ -156,38 +159,139 @@ void scrollWorkspaceTabs(
   });
 }
 
-/// Mouse reorder that checks modifiers at pointer-down rather than build time.
+/// How long a finger rests on a tab before the tab comes off and can be moved.
+const workspaceTabLiftDelay = Duration(milliseconds: 300);
+
+/// How long a finger rests on a tab, without moving it, before its menu opens.
+const workspaceTabHoldDelay = Duration(milliseconds: 900);
+
+/// The touch that landed on a button of a tab, which must not lift the tab.
+int _buttonPointer = -1;
+
+/// Keeps a slow press on a button inside a tab from lifting the tab.
+class WorkspaceTabButton extends StatelessWidget {
+  /// Wraps the button.
+  const WorkspaceTabButton({required this.child, super.key});
+
+  /// The button.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: (event) => _buttonPointer = event.pointer,
+    child: child,
+  );
+}
+
+/// Lets a tab be moved: with a mouse at once, by touch after a short hold.
 class WorkspaceTabReorderListener extends StatelessWidget {
   /// Keeps touch scrolling and ordinary mouse dragging available.
   const WorkspaceTabReorderListener({
     required this.index,
+    required this.onTap,
     required this.child,
+    this.onHold,
     super.key,
   });
 
   /// Current visual position in the reorderable strip.
   final int index;
 
+  /// Selects the tab. A slow tap has lifted it already when the finger goes.
+  final VoidCallback onTap;
+
+  /// Opens what a longer hold is for, once the tab is back in its place.
+  final VoidCallback? onHold;
+
   /// The tab content.
   final Widget child;
+
   @override
   Widget build(BuildContext context) => Listener(
     onPointerDown: (event) {
-      if (event.kind != PointerDeviceKind.mouse ||
-          event.buttons != kPrimaryMouseButton ||
-          workspaceTabModifiersPressed) {
+      final mouse = event.kind == PointerDeviceKind.mouse;
+      if (mouse &&
+          (event.buttons != kPrimaryMouseButton ||
+              workspaceTabModifiersPressed)) {
         return;
       }
-      SliverReorderableList.of(context).startItemDragReorder(
+      if (!mouse && event.pointer == _buttonPointer) return;
+      final list = SliverReorderableList.of(context);
+      if (!mouse) _TabHold(list, event, onTap: onTap, onHold: onHold);
+      list.startItemDragReorder(
         index: index,
         event: event,
-        recognizer: ImmediateMultiDragGestureRecognizer(debugOwner: this)
-          ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context),
+        recognizer:
+            (mouse
+                  ? ImmediateMultiDragGestureRecognizer(debugOwner: this)
+                  : DelayedMultiDragGestureRecognizer(
+                      delay: workspaceTabLiftDelay,
+                      debugOwner: this,
+                    ))
+              ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context),
       );
     },
     child: child,
   );
 }
+
+/// One finger resting on a tab.
+///
+/// Follows the pointer itself: a tab that is lifted leaves the list, and its
+/// widget with it.
+class _TabHold {
+  _TabHold(this._list, this._down, {required this.onTap, this.onHold}) {
+    GestureBinding.instance.pointerRouter.addRoute(_down.pointer, _follow);
+    _timers = [
+      Timer(workspaceTabLiftDelay, () {
+        _lifted = true;
+        unawaited(HapticFeedback.selectionClick());
+      }),
+      if (onHold != null)
+        Timer(workspaceTabHoldDelay, () {
+          _end();
+          if (!_list.mounted) return;
+          _list.cancelReorder();
+          unawaited(HapticFeedback.mediumImpact());
+          onHold!();
+        }),
+    ];
+  }
+
+  final SliverReorderableListState _list;
+  final PointerDownEvent _down;
+  final VoidCallback onTap;
+  final VoidCallback? onHold;
+  late final List<Timer> _timers;
+  bool _lifted = false;
+
+  void _follow(PointerEvent event) {
+    final moved = (event.position - _down.position).distance > kTouchSlop;
+    if (event is PointerUpEvent && _lifted && !moved) onTap();
+    if (moved || event is PointerUpEvent || event is PointerCancelEvent) _end();
+  }
+
+  void _end() {
+    for (final timer in _timers) {
+      timer.cancel();
+    }
+    GestureBinding.instance.pointerRouter.removeRoute(_down.pointer, _follow);
+  }
+}
+
+/// A tab while it is moved, above the others.
+Widget liftedWorkspaceTab(
+  Widget child,
+  int index,
+  Animation<double> animation,
+) => Builder(
+  builder: (context) => Material(
+    color: context.tokens.surface2,
+    borderRadius: BorderRadius.circular(context.tokens.radiusMd),
+    elevation: 4,
+    child: child,
+  ),
+);
 
 /// Lets Escape reset selection after any inner popup has handled the key.
 class WorkspaceTabSelectionRegion extends ConsumerStatefulWidget {
