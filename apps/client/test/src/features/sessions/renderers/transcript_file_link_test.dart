@@ -11,9 +11,13 @@ import 'package:cosyncing_client/src/features/sessions/renderers/message_rendere
 import 'package:cosyncing_client/src/features/sessions/transcript/file_reference.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_file_link_scope.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_transcript_display.dart';
+import 'package:cosyncing_client/src/features/settings/controller/conversation_display_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../../../support/in_memory_conversation_display_store.dart';
 
 const _sessionKey = SessionDetailKey(tool: 'claude', sessionId: 'session-1');
 
@@ -362,21 +366,28 @@ Future<void> _pumpTool(
   Widget row(BuildContext context) =>
       buildToolTranscriptRenderer(context, entry, toolsExpanded: true);
   await tester.pumpWidget(
-    MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      theme: buildAppTheme(tokens, Brightness.light),
-      home: Scaffold(
-        body: SingleChildScrollView(
-          child: withScope
-              ? SessionFileLinkScope(
-                  sessionKey: _sessionKey,
-                  gate: gate,
-                  onOpen: onOpen ?? (_) {},
-                  onProbeNeeded: onProbeNeeded ?? () {},
-                  child: Builder(builder: row),
-                )
-              : Builder(builder: row),
+    ProviderScope(
+      overrides: [
+        conversationDisplayStoreProvider.overrideWithValue(
+          InMemoryConversationDisplayStore(),
+        ),
+      ],
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: buildAppTheme(tokens, Brightness.light),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: withScope
+                ? SessionFileLinkScope(
+                    sessionKey: _sessionKey,
+                    gate: gate,
+                    onOpen: onOpen ?? (_) {},
+                    onProbeNeeded: onProbeNeeded ?? () {},
+                    child: Builder(builder: row),
+                  )
+                : Builder(builder: row),
+          ),
         ),
       ),
     ),
