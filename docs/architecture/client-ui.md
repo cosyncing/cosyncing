@@ -204,6 +204,13 @@ Pages belong to one server at one address. They go with the server, with
 **Clear all local session cache**, or, when the room is full, with the
 conversations opened longest ago.
 
+The search of the session list also looks through the prompts and replies of the
+saved conversations, those used last first, and says how many it looked through.
+A hit opens its conversation, which first settles on what it shows. Connected,
+the server is then asked for the page with that message, so a message that is
+gone since is not shown. Without a connection the saved page is used. Either
+joins the transcript as a page of its own, with a gap to the loaded messages.
+
 ## Interactive HTML previews
 
 Complete self-contained HTML opens in Rendered by default; remembered Source

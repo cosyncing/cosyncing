@@ -2278,5 +2278,13 @@
   "savedConversationsRoom": "使用できる容量",
   "savedConversationsRoomHelp": "いっぱいになると、最後に開いてから最も時間がたった会話から削除します。",
   "savedConversationsClear": "保存した会話を消去",
-  "savedConversationsCleared": "保存した会話を消去しました"
+  "savedConversationsCleared": "保存した会話を消去しました",
+  "savedSearchTitle": "保存された会話の中",
+  "savedSearchSearching": "検索中…",
+  "savedSearchFailed": "保存された会話を検索できませんでした。",
+  "savedSearchSearched": "{count, plural, =0 {このデバイスに保存された会話はまだありません。} other {このデバイスに保存された {count} 件の会話を検索しました。}}",
+  "savedSearchLimited": "一致した最近の {count} 件の会話を表示しています。さらに入力すると絞り込めます。",
+  "savedSearchMatches": "{count, plural, other {{count} 件一致}}",
+  "savedSearchUntitled": "無題の会話",
+  "savedSearchGone": "会話にこのメッセージが見つかりませんでした。"
 }

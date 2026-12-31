@@ -488,22 +488,14 @@ class _SessionSearchDialogState extends ConsumerState<_SessionSearchDialog> {
     if (end < text.length && _lowSurrogate(text.codeUnitAt(end))) end++;
     String slice(int from, int to) =>
         text.substring(from, to).replaceAll(RegExp(r'\s+'), ' ');
+    final before = '${start > 0 ? '…' : ''}${slice(start, range.start)}';
+    final match = slice(range.start, range.end);
+    final after = '${slice(range.end, end)}${end < text.length ? '…' : ''}';
     return Text.rich(
-      TextSpan(
-        children: [
-          if (start > 0) const TextSpan(text: '…'),
-          TextSpan(text: slice(start, range.start)),
-          TextSpan(
-            text: slice(range.start, range.end),
-            style: TextStyle(
-              color: context.tokens.textPrimary,
-              backgroundColor: context.tokens.accentSurface,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          TextSpan(text: slice(range.end, end)),
-          if (end < text.length) const TextSpan(text: '…'),
-        ],
+      matchedText(
+        context,
+        '$before$match$after',
+        TextRange(start: before.length, end: before.length + match.length),
       ),
       style: Theme.of(context).textTheme.bodyMedium,
       maxLines: 3,

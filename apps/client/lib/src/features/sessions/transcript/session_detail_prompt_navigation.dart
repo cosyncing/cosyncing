@@ -160,6 +160,127 @@ extension _SessionDetailPromptNavigation on SessionDetailController {
     return true;
   }
 
+  Future<PromptNavigationOutcome> _findSavedMessage(
+    String messageKey,
+    ToolDisplayMode displayMode,
+  ) async {
+    bool holds(TranscriptHistoryPage page) =>
+        page.containsStableKey(messageKey);
+    if (state.transcriptWindow.pages.any(holds)) {
+      return PromptNavigationOutcome.found;
+    }
+    final scope = _transcriptScopeKey;
+    final archive = ref.read(conversationArchiveProvider);
+    if (scope == null || archive == null) return PromptNavigationOutcome.failed;
+    final generation = state.transcriptResetGeneration;
+    SavedPart? saved;
+    var before = const <String>{};
+    try {
+      saved = await archive.holding(scope, arg, messageKey);
+      before = await archive.savedBefore(scope, arg, messageKey, [
+        for (final page in state.transcriptWindow.pages)
+          for (final message in page.messages)
+            ?stableTranscriptMessageKey(message),
+      ]);
+    } on Object {
+      saved = null;
+    }
+    if (_disposed ||
+        generation != state.transcriptResetGeneration ||
+        scope != _transcriptScopeKey) {
+      return PromptNavigationOutcome.canceled;
+    }
+    final window = state.transcriptWindow;
+    if (window.pages.any(holds)) return PromptNavigationOutcome.found;
+    if (saved == null) return PromptNavigationOutcome.failed;
+    // The message belongs into the gap before the first page that follows it.
+    final newest = window.pages.lastIndexWhere(
+      (page) => page.messages.any(
+        (message) => before.contains(stableTranscriptMessageKey(message)),
+      ),
+    );
+    final follows = window.pages.indexWhere(
+      (page) => page.olderCursor != null,
+      newest + 1,
+    );
+    if (follows < 0) return PromptNavigationOutcome.failed;
+    final source = window.pages[follows].olderCursor!;
+    if (follows > 0 && window.pages[follows - 1].newerCursor == source) {
+      return PromptNavigationOutcome.failed;
+    }
+    // A saved page that runs into the loaded messages ends where they begin.
+    final first = window.pages[follows].messages
+        .map(stableTranscriptMessageKey)
+        .nonNulls
+        .firstOrNull;
+    final overlap = first == null
+        ? -1
+        : saved.rows.indexWhere(
+            (message) => stableTranscriptMessageKey(message) == first,
+          );
+    final from = overlap < 0 ? saved.end : source;
+    if (state.connectionStatus == SessionDetailConnectionStatus.connected) {
+      Future<PromptNavigationResult> ask(String position) => _searchHistory(
+        position,
+        matches: (message) => stableTranscriptMessageKey(message) == messageKey,
+        displayMode: displayMode,
+        sourceCursor: source,
+      );
+      final answer = await ask(from);
+      final outcome = answer.outcome;
+      if (outcome == PromptNavigationOutcome.found ||
+          outcome == PromptNavigationOutcome.canceled) {
+        return outcome;
+      }
+      if (outcome == PromptNavigationOutcome.failed && !answer.retryable) {
+        // Rewritten since it was saved, it may still hold the message.
+        if (from == source || !state.historyPagingBlockedAt(from)) {
+          return outcome;
+        }
+        final again = (await ask(source)).outcome;
+        return again == PromptNavigationOutcome.found ||
+                again == PromptNavigationOutcome.canceled
+            ? again
+            : PromptNavigationOutcome.failed;
+      }
+      if (outcome == PromptNavigationOutcome.start) {
+        return PromptNavigationOutcome.failed;
+      }
+      if (_disposed || generation != state.transcriptResetGeneration) {
+        return PromptNavigationOutcome.canceled;
+      }
+    }
+    final adopted = state.transcriptWindow.adoptPromptNavigationPage(
+      messages: [
+        for (final message
+            in overlap < 0 ? saved.rows : saved.rows.take(overlap))
+          boundTranscriptRow(
+            state.transcriptWindow.questionState.restoreMessage(message),
+          ),
+      ],
+      requestedCursor: from,
+      olderCursor: saved.older,
+      targetKey: messageKey,
+      sourceCursor: source,
+      crossedPageEnds: const {},
+    );
+    if (!adopted.accepted ||
+        !_visibleNavigationKeys(
+          adopted.window,
+          displayMode,
+        ).contains(messageKey)) {
+      return PromptNavigationOutcome.failed;
+    }
+    state = state.copyWith(
+      transcriptWindow: adopted.window,
+      historyStartReached:
+          saved.older == null &&
+          adopted.window.olderHistoryCursor == null &&
+          !adopted.window.leadingEdgeReleased,
+    );
+    return PromptNavigationOutcome.found;
+  }
+
   Future<PromptNavigationResult> _searchHistory(
     String from, {
     bool Function(AgentMessage)? matches,

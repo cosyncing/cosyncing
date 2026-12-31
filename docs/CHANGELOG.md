@@ -53,6 +53,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   pinned sessions and those of the last seven days. It fetches them on Wi-Fi while
   the phone charges, and never over mobile data. Settings → Storage chooses when, how
   much room they may take, and clears them. Files and pictures are not kept.
+- The search of the phone app's session list also looks into these conversations, of
+  one server or all, and opens one at the message it found. It works without a
+  connection.
 - Usage overview in the phone and browser apps can add up all your servers, with
   agents, models, projects, days and share cards for every period. It names servers
   that gave no report. Two that read the same usage, such as Windows and its WSL,

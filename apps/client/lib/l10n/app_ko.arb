@@ -2278,5 +2278,13 @@
   "savedConversationsRoom": "사용할 공간",
   "savedConversationsRoomHelp": "가득 차면 가장 오래전에 연 대화부터 삭제합니다.",
   "savedConversationsClear": "저장된 대화 지우기",
-  "savedConversationsCleared": "저장된 대화를 지웠습니다"
+  "savedConversationsCleared": "저장된 대화를 지웠습니다",
+  "savedSearchTitle": "저장된 대화에서",
+  "savedSearchSearching": "검색 중…",
+  "savedSearchFailed": "저장된 대화를 검색할 수 없습니다.",
+  "savedSearchSearched": "{count, plural, =0 {이 기기에 저장된 대화가 아직 없습니다.} other {이 기기에 저장된 대화 {count}개를 검색했습니다.}}",
+  "savedSearchLimited": "일치하는 최근 대화 {count}개를 표시합니다. 더 입력하면 범위가 좁아집니다.",
+  "savedSearchMatches": "{count, plural, other {{count}개 일치}}",
+  "savedSearchUntitled": "제목 없는 대화",
+  "savedSearchGone": "대화에서 이 메시지를 찾을 수 없습니다."
 }

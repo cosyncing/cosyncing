@@ -2278,5 +2278,13 @@
   "savedConversationsRoom": "Espacio",
   "savedConversationsRoomHelp": "Cuando se llena, se quitan las conversaciones abiertas hace más tiempo.",
   "savedConversationsClear": "Borrar las conversaciones guardadas",
-  "savedConversationsCleared": "Se borraron las conversaciones guardadas"
+  "savedConversationsCleared": "Se borraron las conversaciones guardadas",
+  "savedSearchTitle": "En conversaciones guardadas",
+  "savedSearchSearching": "Buscando…",
+  "savedSearchFailed": "No se pudieron buscar las conversaciones guardadas.",
+  "savedSearchSearched": "{count, plural, =0 {Aún no hay conversaciones guardadas en este dispositivo.} one {Se buscó en 1 conversación guardada en este dispositivo.} other {Se buscó en {count} conversaciones guardadas en este dispositivo.}}",
+  "savedSearchLimited": "Se muestran las {count} conversaciones más recientes con coincidencias. Escribe más para acotar la búsqueda.",
+  "savedSearchMatches": "{count, plural, one {1 coincidencia} other {{count} coincidencias}}",
+  "savedSearchUntitled": "Conversación sin título",
+  "savedSearchGone": "No se encontró este mensaje en la conversación."
 }

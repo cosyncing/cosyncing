@@ -1211,6 +1211,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   _promptGaps = {};
   bool _readingLatched = false;
   bool _promptBusy = false;
+  bool _savedMessageScheduled = false;
   bool _promptWasFollowing = false;
   final List<int> _promptStopIndices = [];
   ({GlobalKey<State<StatefulWidget>>? key, String? cursor, String? blocked})?
@@ -1408,6 +1409,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     GlobalKey<State<StatefulWidget>> key,
     String announcement,
   ) {
+    // A scroll still under way would carry the list past the message.
+    _transcriptPosition()?.goIdle();
     _pendingPromptIdentity = _identityByItemKey[key];
     _pendingPromptMessageKey = _messageStableKeyByItemKey[key];
     _readingLatched = true;
@@ -1444,6 +1447,66 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _navigationRevision.value += 1;
       _schedulePrefetchEvaluation();
     }
+  }
+
+  /// Leads to a message chosen in the search of the session list, once this
+  /// conversation has settled on what it shows first.
+  void _takeSavedMessage(SavedMessageRequest? request) {
+    final session = widget.controller.arg;
+    if (request == null ||
+        request.session != session ||
+        request.scope != widget.state.source?.storageKey ||
+        _savedMessageScheduled ||
+        _semanticViewportRestorePending ||
+        !_hostVisible ||
+        _bootstrapAwaitsHistory(widget.state.bootstrapState)) {
+      return;
+    }
+    _savedMessageScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _savedMessageScheduled = false;
+      if (!mounted || ref.read(savedMessageRequestProvider) != request) return;
+      ref.read(savedMessageRequestProvider.notifier).state = null;
+      final tabs = ref.read(openSessionsControllerProvider.notifier);
+      if (tabs.navigationRevision != request.navigation) return;
+      unawaited(_showSavedMessage(request.messageKey));
+    });
+  }
+
+  Future<void> _showSavedMessage(String messageKey) async {
+    _cancelPromptNavigation(restoreFollow: true);
+    final intent = ++_promptIntent;
+    _promptWasFollowing = _followTail;
+    _readingLatched = true;
+    _followTail = false;
+    _showJumpLatest.value = true;
+    _promptBusy = true;
+    _navigationRevision.value += 1;
+    _protectVisibleHistoryRow();
+    final outcome = await widget.controller.findSavedMessage(
+      messageKey,
+      displayMode: widget.toolDisplayMode,
+    );
+    if (!mounted || intent != _promptIntent) return;
+    _promptBusy = false;
+    if (outcome == PromptNavigationOutcome.found) {
+      // The rows it brought are known once they are built.
+      setState(() {});
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && intent == _promptIntent) _showMessage(messageKey);
+      });
+    } else {
+      _restorePromptFollow();
+      if (outcome == PromptNavigationOutcome.failed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context).savedSearchGone),
+          ),
+        );
+      }
+    }
+    _navigationRevision.value += 1;
+    _schedulePrefetchEvaluation();
   }
 
   Future<void> _jumpToPreviousPrompt({
@@ -3620,6 +3683,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _anchorReflowPending = true;
     }
     _lastTextScale = textScale;
+    _takeSavedMessage(ref.watch(savedMessageRequestProvider));
     final inlineTarget = _inlineTarget;
     // Only what this surface renders: a poll's loading flip, or a refresh that
     // returns the same empty list, must not rebuild every transcript row.

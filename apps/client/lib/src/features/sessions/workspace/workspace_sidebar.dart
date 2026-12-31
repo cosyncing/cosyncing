@@ -8,6 +8,7 @@ import 'package:cosyncing_client/src/design/components/cosyncing_brand_mark.dart
 import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_search.dart';
 import 'package:cosyncing_client/src/features/sessions/list/new_session_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_tab_strip.dart';
@@ -422,6 +423,8 @@ class _SidebarRoster extends ConsumerWidget {
           ? revealRequest
           : null,
       onOpen: (session) => onOpenSession(SessionRef.fromSession(session)),
+      onOpenSaved: (found, messageKey) =>
+          openSavedMatch(ref, found, messageKey, onOpenSession),
       // A cached row opens on its exact identity, with the tab's status left
       // explicitly UNKNOWN — the snapshot stores no activity, so there is
       // nothing truthful to put there. `refreshMetadata` fills it in as soon

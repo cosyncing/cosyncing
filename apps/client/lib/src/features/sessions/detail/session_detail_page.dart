@@ -24,6 +24,7 @@ import 'package:cosyncing_client/src/features/schedules/controller/inline_schedu
 import 'package:cosyncing_client/src/features/schedules/view/inline_schedule_action_message.dart';
 import 'package:cosyncing_client/src/features/schedules/view/inline_scheduled_message_card.dart';
 import 'package:cosyncing_client/src/features/schedules/view/schedule_message_sheet.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_search.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/artifact_pane.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_html_handoff.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_open_with.dart';
@@ -64,6 +65,7 @@ import 'package:cosyncing_client/src/features/sessions/list/session_model_prefer
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_visibility_action.dart';
+import 'package:cosyncing_client/src/features/sessions/renderers/matched_text.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/requests/service_tier_selection.dart';
 import 'package:cosyncing_client/src/features/sessions/requests/session_command_args_codec.dart';

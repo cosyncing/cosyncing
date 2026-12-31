@@ -10,6 +10,8 @@ import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profi
 import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_archive.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_search.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
@@ -147,22 +149,61 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
     String window, {
     SessionInfo? session,
     SessionProjectGroup? project,
+  }) => _openOn(
+    profile,
+    window,
+    session: session == null ? null : SessionRef.fromSession(session),
+    open: () => session == null
+        ? widget.onNewProject(project!)
+        : widget.onOpenSession(SessionRef.fromSession(session)),
+  );
+
+  /// Opens a conversation saved on this device, also while its server does
+  /// not answer.
+  Future<void> _openSaved(SavedMatches found, String messageKey) async {
+    final profile = ref
+        .read(savedServersProvider)
+        .where((p) => RosterSource.ofProfile(p).storageKey == found.scope)
+        .firstOrNull;
+    if (profile == null) return;
+    await _openOn(
+      profile,
+      SessionRosterQueryWindow.any.queryValue,
+      saved: true,
+      session: SessionRef.cachedIdentity(
+        tool: found.session.tool,
+        id: found.session.sessionId,
+        title: found.title,
+      ),
+      open: () => openSavedMatch(ref, found, messageKey, widget.onOpenSession),
+    );
+  }
+
+  Future<void> _openOn(
+    BrokerProfile profile,
+    String window, {
+    required SessionRef? session,
+    required VoidCallback open,
+    bool saved = false,
   }) async {
     if (_pending) return;
     final wanted = captureWorkspaceNavigation(context, ref);
     final destination = RosterSource.ofProfile(profile);
-    final entry = session == null ? null : SessionRef.fromSession(session);
     setState(() => _pending = true);
     try {
-      final ok = await ref
-          .read(brokerProfileManagerControllerProvider)
-          .switchToAvailable(
-            profile,
-            session: entry == null ? null : (tool: entry.tool, id: entry.id),
-            window: window,
-            stillWanted: wanted,
-          );
+      final servers = ref.read(brokerProfileManagerControllerProvider);
+      var ok = await servers.switchToAvailable(
+        profile,
+        session: session == null ? null : (tool: session.tool, id: session.id),
+        window: window,
+        stillWanted: wanted,
+      );
       if (!wanted()) return;
+      if (!ok && saved) {
+        await servers.setActiveProfile(profile.id, expectedProfile: profile);
+        if (!wanted()) return;
+        ok = true;
+      }
       if (ok) {
         await ref.read(openSessionsControllerProvider.future);
         if (!wanted() ||
@@ -170,11 +211,7 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
                 destination) {
           return;
         }
-        if (entry != null) {
-          widget.onOpenSession(entry);
-        } else {
-          widget.onNewProject(project!);
-        }
+        open();
         return;
       }
     } on Object {
@@ -194,7 +231,13 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
           onPressed: () {
             if (mounted) {
               unawaited(
-                _open(profile, window, session: session, project: project),
+                _openOn(
+                  profile,
+                  window,
+                  session: session,
+                  open: open,
+                  saved: saved,
+                ),
               );
             }
           },
@@ -433,6 +476,10 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
         ),
       );
     }
+    final servers = {
+      for (final profile in ref.watch(savedServersProvider))
+        RosterSource.ofProfile(profile).storageKey: profile.displayName,
+    };
     return ListView(
       primary: false,
       children: [
@@ -516,6 +563,13 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
               style: theme.bodySmall?.copyWith(color: tokens.textSecondary),
             ),
           ),
+        SavedConversationMatches(
+          query: filters.query,
+          scopes: servers.keys.toSet(),
+          serverName: (scope) => servers[scope] ?? '',
+          onOpen: (found, messageKey) =>
+              unawaited(_openSaved(found, messageKey)),
+        ),
       ],
     );
   }
