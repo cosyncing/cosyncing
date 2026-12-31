@@ -180,15 +180,18 @@ class _HourStrip extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 4),
+        // Each label starts under the bar of its hour.
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             for (final hour in const [0, 6, 12, 18])
-              Text(
-                _hourLabel(hour, locale),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: tokens.textTertiary,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              Expanded(
+                child: Text(
+                  _hourLabel(hour, locale),
+                  maxLines: 1,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: tokens.textTertiary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
           ],

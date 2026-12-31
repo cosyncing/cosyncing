@@ -1246,6 +1246,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       clear={clearHistory} go={(key, row, text, position) => open(key, { jump: { key: row, text, position } })}/>}
     {(pop === 'New' || pop === 'Schedule' || pop === 'Schedule new') && <Launch client={client} session={pop === 'Schedule new' ? undefined : session}
       directory={pop === 'New' ? directory : undefined}
+      projects={[...new Set([...pins.flatMap(p => p.kind === 'project' ? [p.path] : []), ...sessions.flatMap(s => s.cwd || [])])]}
       schedule={pop !== 'New'} close={() => modal(undefined)} created={(s, mode, draft) => {
         if (draft) save(id + ':draft:' + sessionKey(s), draft);
         setSessions(list => [s, ...list]); open(sessionKey(s), { options: mode === 'resume' ? { mode, reason: 'create' } : { mode } });
@@ -1472,7 +1473,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
       if (matches.length === 1 && !more) show(matches[0]!);
       else if (matches.length) choose({ ...at, actions: matches.slice(0, 20).map(match =>
         ({ label: localPath(match.path, session?.cwd), icon: match.type === 'directory' ? <Folder/> : <FileText/>, run: () => show(match) })) });
-      else toast(formatMessage('{file} was not found in this project', { file: file.path }), { ms: 4000 });
+      else toast(formatMessage('{file} was not found', { file: file.path }), { ms: 4000 });
     }).catch(e => fail(errorText(e)));
   }
   const shows = filters[active] ?? (display.finalOnly ? 'answers' : display.hideTools ? 'concise' : 'full');

@@ -80,6 +80,7 @@ const Map<String, BrokerContractAdoption> brokerRouteAdoption = {
   '/api/broker/updates/jobs/{id}/apply': _adopted,
   '/api/broker/updates/jobs/{id}/cancel': _adopted,
   '/api/broker/updates/plans': _adopted,
+  '/api/folders': _adopted,
   '/api/health': _adopted,
   '/api/machines': _adopted,
   '/api/machines/resolve': _adopted,

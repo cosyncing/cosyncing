@@ -101,10 +101,12 @@ import { SharedDraftStore } from '../sessions/draft-store.ts';
 import {
   FsBrowseError,
   DEFAULT_FS_READ_CAP_BYTES,
+  listFolders,
   readSessionDirectory,
   readSessionFile,
   prepareSessionDownload,
   readSessionStat,
+  type FileReach,
 } from '../artifacts/fs-browse.ts';
 import { searchSessionFiles } from '../artifacts/fs-search.ts';
 import { attachmentContentDisposition } from '../artifacts/download-headers.ts';
@@ -589,6 +591,10 @@ const HTTP_WORKSPACE_BROWSING_ENABLED =
   || (!BUILD_INFO.packaged && /^(1|true|yes|on)$/i.test(
     process.env.COSYNCING_FS_REMOTE_ENABLED?.trim() || '',
   ));
+/** The user's account can read these files anyway. Only the broker's own folder stays closed. */
+const FILE_REACH: FileReach | undefined =
+  EFFECTIVE_CONFIGURATION.config.features?.httpFilesOutsideWorkspace === false
+    ? undefined : { stateHome: setupStateHome() };
 // Test hook (source runs only): a short confirmation lifetime makes nonce expiry observable without a 60 s wait.
 const R2_NONCE_TTL_TEST_MS = BUILD_INFO.packaged ? 0 : Math.max(0, envNumber('COSYNCING_TEST_R2_NONCE_TTL_MS', 0));
 // Test hook (source runs only): replaces the attach-time picker retry ladder (3/8/15/30 s), comma-separated ms.
@@ -1506,7 +1512,7 @@ async function serveMediaPreview(binding: MediaPreviewBinding, req: Request, req
   const gate = fsTrustGate();
   if (gate) return gate;
   if (!binding.workspaceRoot) return new Response('Workspace not found', { status: 404 });
-  try { return serveWorkspaceMedia(binding.workspaceRoot, binding.path!, req); }
+  try { return serveWorkspaceMedia(binding.workspaceRoot, binding.path!, req, FILE_REACH); }
   catch (error) { return sessionBrowseErrorResponse(error); }
 }
 // Test hooks (source runs only): journal retention follows the movable test clock, and a small
@@ -7060,7 +7066,7 @@ server = Bun.serve<WsData>({
       if (!base.cwd) return json({ ok: false, error: 'session has no workspace directory', code: 'NO_CWD' }, 404);
       const queryPath = url.searchParams.get('path');
       try {
-        const stat = readSessionStat(base.cwd, queryPath);
+        const stat = readSessionStat(base.cwd, queryPath, FILE_REACH);
         if (stat.isDirectory) {
           const directory = readSessionDirectory(base.cwd, queryPath);
           return json({ ok: true, path: directory.path, stat: directory.stat, entries: directory.entries });
@@ -7103,7 +7109,7 @@ server = Bun.serve<WsData>({
         return sessionBrowseErrorResponse(err);
       }
       try {
-        const read = readSessionFile(base.cwd, queryPath, maxBytes, FS_READ_CAP_BYTES);
+        const read = readSessionFile(base.cwd, queryPath, maxBytes, FS_READ_CAP_BYTES, FILE_REACH);
         return json({ ok: true, ...read, mimeType: mimeTypeForPath(read.path) });
       } catch (err) {
         return sessionBrowseErrorResponse(err);
@@ -7122,7 +7128,7 @@ server = Bun.serve<WsData>({
       const queryPath = url.searchParams.get('path');
       let download: ReturnType<typeof prepareSessionDownload>;
       try {
-        download = prepareSessionDownload(base.cwd, queryPath, FS_DOWNLOAD_MAX_BYTES);
+        download = prepareSessionDownload(base.cwd, queryPath, FS_DOWNLOAD_MAX_BYTES, FILE_REACH);
       } catch (err) {
         return sessionBrowseErrorResponse(err);
       }
@@ -7280,6 +7286,15 @@ server = Bun.serve<WsData>({
         } catch (err) {
           return uploadErrorResponse(err);
         }
+      }
+    }
+
+    if (path === '/api/folders' && req.method === 'GET') {
+      try {
+        return json(await listFolders(normalizeCreateDirectory(url.searchParams.get('path')), setupStateHome()));
+      } catch (error) {
+        if (error instanceof InvalidCreateDirectoryError) return json({ error: error.message, code: 'BAD_PARAM' }, 400);
+        return sessionBrowseErrorResponse(error);
       }
     }
 
@@ -8401,6 +8416,8 @@ server = Bun.serve<WsData>({
           : { kind: 'owner' },
         features: {
           httpWorkspaceBrowsing: HTTP_WORKSPACE_BROWSING_ENABLED,
+          // What browsing covers, also while it is off, so that a client can say so before turning it on.
+          httpFilesOutsideWorkspace: !!FILE_REACH,
           pins: true,
         },
         ...healthWithSecurityState(),

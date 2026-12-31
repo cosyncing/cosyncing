@@ -10,6 +10,7 @@ import type { Client, Profile, Agent } from '@cosyncing/broker-client';
 import { errorText, type Account, type Host, type Row } from '@cosyncing/client-core';
 import { StatusMark } from './session-list';
 import { Dialog, Resource } from './common';
+import { FolderField } from './folder-field';
 
 export function Servers({ host, renew, choose, close }: {
   host: Host; renew?: Account; choose: (account: Account) => void; close?: () => void;
@@ -46,7 +47,7 @@ export function Servers({ host, renew, choose, close }: {
   return <Dialog title={renew ? t('Sign in again') : tr('serversAddTitle')} close={close}>{form}</Dialog>;
 }
 export type Action = { label: string; group?: boolean; hint?: string; shortcut?: string; disabled?: string; run: () => void; icon?: ReactNode };
-export function Devices({ client, origin }: { client: Client; origin: string }) {
+export function Devices({ client, origin, anywhere }: { client: Client; origin: string; anywhere: boolean }) {
   const [error, fail] = useState('');
   const [offer, show] = useState<{ qr: string; expiresAt: string }>();
   const [busy, pending] = useState(false);
@@ -68,7 +69,8 @@ export function Devices({ client, origin }: { client: Client; origin: string }) 
         void client.request('offer', { clientLabel, brokerUrl: origin }).then(show, e => fail(errorText(e))).finally(() => pending(false));
       }}><input name="name" aria-label={t('Device name')} required placeholder={t('Device name')}/>
         <button className="outline" disabled={busy}>{t('Create pairing link')}</button></form>
-      {offer && <div className="setting-form"><p className="hint">{t('Share only with the intended device. Expires')} {new Date(offer.expiresAt).toLocaleTimeString()}.</p>
+      {offer && <div className="setting-form"><p className="hint">{t('Share only with the intended device. Expires')} {new Date(offer.expiresAt).toLocaleTimeString()}.
+        {anywhere && ' ' + t('The device can then open any file the server’s account can read, such as keys in its home folder.')}</p>
         <input aria-label={t('One-time pairing link')} value={offer.qr} readOnly type="password"/>
         <button onClick={() => navigator.clipboard.writeText(offer.qr).catch(e => fail(errorText(e)))}>{t('Copy link')}</button>
         <button onClick={() => { show(undefined); refresh(); }}>{t('Done')}</button></div>}
@@ -209,8 +211,8 @@ function retries(data: FormData): ScheduleRetryPolicy | undefined {
   return maxRetries ? { maxRetries, delayMs: Number(data.get('delay')) * 1000,
     backoff: data.has('double') ? 'exponential' : 'fixed', retryOn: data.has('quota') ? ['delivery', 'quota'] : ['delivery'] } : undefined;
 }
-export function Launch({ client, session, schedule, directory, created, close }: {
-  client: Client; session?: SessionInfo; schedule?: boolean; directory?: string; created: (s: SessionInfo, mode: 'resume' | 'live', draft: string) => void; close: () => void;
+export function Launch({ client, session, schedule, directory, projects, created, close }: {
+  client: Client; session?: SessionInfo; schedule?: boolean; directory?: string; projects: string[]; created: (s: SessionInfo, mode: 'resume' | 'live', draft: string) => void; close: () => void;
 }) {
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -268,7 +270,7 @@ export function Launch({ client, session, schedule, directory, created, close }:
         {!schedule && selected?.canSelectPermissionModeAtCreation && <Resource name={'modes:' + selected.id} key={'modes' + selected.id} query={() => client.request('modes', selected.id)}>
           {({ modes }) => <label>{t('Permission mode')}<select name="mode"><option value="">{t('Agent default')}</option>
             {modes.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>}</Resource>}
-        <label>{t('Project directory')}<input name="directory" defaultValue={directory ?? session?.cwd}/></label>
+        <FolderField client={client} projects={projects} initial={directory ?? session?.cwd}/>
         <label>{t('Session name')}<input name="title"/></label>
         {!schedule && <label>{t('First message · review before sending')}<textarea name="message" rows={3}/></label>}
       </>}

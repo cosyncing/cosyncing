@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { Database } from 'bun:sqlite';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -38,6 +38,7 @@ async function relay(port: number) {
   const sockets = new Set<Socket>();
   const sessions = new Set<Socket>();
   const stale = new WeakSet<Socket>();
+  const unanswered = new WeakSet<Socket>();
   let attachments = 0;
   let checks = 0;
   const lists: { window: string | null; conditional: boolean; status?: number }[] = [];
@@ -106,7 +107,7 @@ async function relay(port: number) {
       else upstream.write(chunk);
     });
     upstream.on('data', chunk => {
-      if (state !== 'online' || stale.has(client)) return;
+      if (state !== 'online' || stale.has(client) || unanswered.has(client)) return;
       if (response) {
         response.status = Number(chunk.toString('ascii', 0, 16).split(' ')[1]);
         response = undefined;
@@ -138,6 +139,7 @@ async function relay(port: number) {
       expect(sessions.size).toBeGreaterThan(0);
       for (const socket of sessions) stale.add(socket);
     },
+    loseAnswers() { for (const socket of sessions) unanswered.add(socket); },
     slowResponses() { return slow = { release: [], refreshes: 0, downloads: 0 }; },
     releaseResponses() { slow?.release.forEach(release => release()); slow = undefined; },
     hold() { held = []; },
@@ -202,11 +204,12 @@ async function reviewQueue(broker: Broker, folded = false) {
   const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'queue', { title: 'Review queue',
     history: [...Array.from({ length: folded ? 200 : 1000 }, (_, i) => [
       { t: 'user', key: 'previous-' + i, text: 'Review item ' + i + ' in the release queue. '.repeat(8) },
-      ...(!folded ? [] : ['a', 'b'].flatMap(label => {
-        const callId = label + i;
+      // Some rounds fold many steps into one line. The scroll bar must not leap over those.
+      ...(!folded ? [] : Array.from({ length: i % 20 ? 2 : 60 }, (_, step) => {
+        const callId = i + '-' + step;
         return [{ t: 'tool-call', callId, name: 'read', args: { path: callId } },
           { t: 'tool-result', callId, name: 'read', result: 'Checked' }];
-      })),
+      }).flat()),
     ]).flat(), { t: 'user', key: 'first', text: 'Inspect the queue' }] });
   await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
   return pi;
@@ -416,6 +419,37 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       await first.locator('.control').filter({ hasText: 'Updating' }).waitFor({ state: 'hidden' });
       expect(await transcript.getByText(/^Review item 0 /).count()).toBe(1);
 
+      // Leaving before the answer to a message ends the wait for it. The box
+      // is empty again once the conversation shows the message.
+      const box = first.getByLabel('Message', { exact: true });
+      const other = first.locator('.tab').filter({ hasText: archive });
+      const queue = first.locator('.tab').filter({ hasText: pi.title });
+      await first.keyboard.press('Control+End');
+      await transcript.getByText('Inspect the queue').waitFor();
+      primary.loseAnswers();
+      await box.fill('Start with item 40');
+      await box.press('Control+Enter');
+      expect((await pi.commands()).filter(c => c.kind === 'prompt').map(c => c.text)).toEqual(['Start with item 40']);
+      await other.click();
+      await box.waitFor({ state: 'hidden' });
+      await pi.emit({ t: 'user', key: 'item-40', text: 'Start with item 40' });
+      await queue.click();
+      await transcript.getByText('Start with item 40', { exact: true }).waitFor();
+      await first.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-prompt]')?.value === '');
+      // One that never arrived stays in the box.
+      primary.hold();
+      await box.fill('Then item 41');
+      await box.press('Control+Enter');
+      await first.waitForFunction(() => document.querySelector<HTMLButtonElement>('[title="Send prompt"]')?.disabled);
+      await other.click();
+      primary.resume();
+      await box.waitFor({ state: 'hidden' });
+      await queue.click();
+      await box.waitFor();
+      await first.locator('.control').filter({ hasText: 'Updating' }).waitFor({ state: 'hidden' });
+      expect(await box.inputValue()).toBe('Then item 41');
+      await box.fill('');
+
       // Only the active session reconnects. Restore the other tab's name
       // from the layout without issuing another all-time request.
       await first.reload();
@@ -505,8 +539,13 @@ test('All servers and the sidebar respect background and IDE settings without hi
         await first.locator('.roster .child').getByRole('img', { name: 'Needs input' }).waitFor();
         // OpenCode answers a subagent's question in its parent session.
         await parent.getByRole('img', { name: 'Needs input' }).waitFor();
+        // The list shows who is at work until it is closed or opened by hand.
+        const waiting = first.locator('.roster .child').filter({ hasText: 'Review decision' });
+        await parent.getByRole('button', { name: 'Hide 2 linked sessions' }).click();
+        await waiting.waitFor({ state: 'hidden' });
         await parent.getByRole('button', { name: 'Show 2 linked sessions' }).click();
         await child.waitFor();
+        await waiting.waitFor();
         await parent.getByRole('button', { name: 'Hide 2 linked sessions' }).click();
         await child.waitFor({ state: 'hidden' });
         await first.keyboard.press('Control+p');
@@ -522,11 +561,17 @@ test('All servers and the sidebar respect background and IDE settings without hi
         await parent.getByRole('img', { name: 'Working' }).waitFor();
         const order = await sidebar.allTextContents();
         expect(order.indexOf('Review child')).toBeGreaterThan(order.indexOf('Review parent'));
+        await parent.hover();
+        await parent.getByTitle('Pin', { exact: true }).click();
+        await first.locator('.roster .top').filter({ hasText: 'Review parent' }).waitFor();
         await parent.getByRole('button', { name: 'Hide 2 linked sessions' }).click();
-        await child.getByRole('img', { name: 'Working' }).waitFor();
+        await child.waitFor({ state: 'hidden' });
+        await parent.getByRole('img', { name: 'Working' }).waitFor();
+        await parent.hover();
+        await parent.getByTitle('Unpin', { exact: true }).click();
+        await first.locator('.roster .top').waitFor({ state: 'detached' });
         serve.setBusy('ses_idle', false);
         await parent.getByRole('img', { name: 'Working' }).waitFor({ state: 'hidden', timeout: 2000 });
-        await child.waitFor({ state: 'hidden' });
         await parent.getByText('Review parent').click();
         await parent.getByRole('button', { name: 'Show 2 linked sessions' }).click();
         await child.click({ button: 'right' });
@@ -931,7 +976,7 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       // A pane this narrow shows the status without its words.
       await panes.first().locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       // Leave the conversation at the end while earlier messages arrive.
-      await page.waitForFunction(() => Number(document.querySelector('.history-bar')?.getAttribute('aria-valuemax')) >= 1001);
+      await page.waitForFunction(() => Number(document.querySelector('.history-bar')?.getAttribute('aria-valuemax')) >= 2161);
       const transcript = panes.first().locator('.transcript');
       await transcript.getByText('Inspect the queue', { exact: true }).waitFor();
       await transcript.locator('.tool-group').first().waitFor();
@@ -939,7 +984,8 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       const sample = await transcript.evaluateHandle(el => {
         const thumb = el.parentElement!.querySelector('.bar-thumb')!;
         let y = thumb.getBoundingClientRect().top;
-        let empty = 0, backwards = 0, frames = 0;
+        const lengths = new Set<number>();
+        let empty = 0, backwards = 0, frames = 0, leap = 0;
         function frame() {
           const view = el.getBoundingClientRect();
           const middle = view.top + view.height / 2;
@@ -947,8 +993,10 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
             const rect = item.getBoundingClientRect();
             return rect.top <= middle && rect.bottom >= middle;
           })) empty++;
-          const next = thumb.getBoundingClientRect().top;
+          const { top: next, height } = thumb.getBoundingClientRect();
           if (next > y) backwards++;
+          leap = Math.max(leap, (y - next) / view.height);
+          lengths.add(Math.round(height));
           y = next;
           frames++;
           pending = requestAnimationFrame(frame);
@@ -957,7 +1005,7 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
         return () => {
           const done = !!el.querySelector('.start') && el.scrollTop === 0;
           if (done) cancelAnimationFrame(pending);
-          return { done, frames, empty, backwards };
+          return { done, frames, empty, backwards, leap, lengths: lengths.size };
         };
       });
       for (let i = 0; ; i++) {
@@ -968,6 +1016,8 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
         expect(result.frames).toBeGreaterThan(10);
         expect(result.empty).toBe(0);
         expect(result.backwards).toBe(0);
+        expect(result.leap).toBeLessThan(.08);
+        expect(result.lengths).toBe(1);
         break;
       }
       await transcript.getByText(/^Review item 0 /).waitFor();
@@ -1168,6 +1218,10 @@ test('walk the desktop workspace from overview to settings with a draft open', a
     const triggers = '| Trigger | Work |\n|---|---|\n| Startup | Load |\n| Change | Update |';
     const instructions = 'The next step is to check the [watcher](https://example.com/watch) in `src/index.ts`. ' +
       'A full scan costs $5 for $n^2$ comparisons.\n\n```sh\nbun test watcher.test.ts\n```';
+    // Not in the project folder.
+    const plan = join(broker.paths.root, 'notes', 'plan.txt');
+    mkdirSync(join(broker.paths.root, 'notes'), { recursive: true });
+    writeFileSync(plan, 'Read the index\nRebuild on change');
     const answer = introduction + '\n\n---\n\n' + triggers + '\n\n' + instructions;
     const pi = await PiBridgeSession.open(api, broker.paths.root, 'atlas', {
       title: 'Review the search index',
@@ -1177,7 +1231,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         { t: 'tool-call', callId: 'read', name: 'read', args: read },
         { t: 'tool-result', callId: 'read', name: 'read', args: read, result: 'init();\nrebuildIndex();\nwatch(rebuildIndex);' },
         { t: 'tool-result', callId: 'scan', name: 'bash', args: scan, details: { exitCode: 0 },
-          result: '\u001b[32msrc/index.ts\u001b[0m:42:rebuildIndex();\nsrc/index.ts:43:watch(rebuildIndex);' },
+          result: '\u001b[32msrc/index.ts\u001b[0m:42:rebuildIndex();\nsrc/index.ts:43:watch(rebuildIndex);\n' + plan + ':2:Rebuild on change' },
         { t: 'tool-call', callId: 'docs', name: 'lookup_docs', args: { query: 'index refresh', limit: 2 } },
         { t: 'tool-result', callId: 'docs', name: 'lookup_docs', result: { content: [{ type: 'text',
           text: '[{"module":"index","trigger":"Startup"},{"module":"watcher","trigger":"File change"}]' }] } },
@@ -1336,6 +1390,35 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await dialog.locator('select[name=tool]').waitFor();
       expect(await dialog.getByLabel('Project directory').inputValue()).toBe(pi.cwd);
       await capture('new-session');
+      // The list opens with the first key and leads through the folders. Tab
+      // completes a name, Enter takes the marked row, Escape closes only the list.
+      const field = dialog.getByRole('combobox', { name: 'Project directory' });
+      const choices = dialog.locator('.folder-list').getByRole('option');
+      const rows = () => choices.locator('.truncate:first-of-type').allInnerTexts();
+      const above = dirname(pi.cwd) + sep;
+      await field.fill(above);
+      await choices.getByText('design', { exact: true }).waitFor();
+      expect(await rows()).toEqual(['One folder up', 'atlas', 'design', 'web']);
+      await capture('new-session-folders');
+      await field.pressSequentially('de');
+      await field.press('Tab');
+      await dialog.getByText('One folder up').waitFor();
+      expect(await field.inputValue()).toBe(above + 'design' + sep);
+      await field.press('ArrowDown');
+      await field.press('Enter');
+      expect(await field.inputValue()).toBe(above);
+      await field.fill(above + 'nowhere');
+      await dialog.getByText('This folder does not exist on the server.').waitFor();
+      // Without a path the projects come first.
+      await field.fill('');
+      await field.press('ArrowDown');
+      expect(await choices.first().getAttribute('aria-selected')).toBe('true');
+      await capture('new-session-projects');
+      await choices.filter({ hasText: pi.cwd }).click();
+      expect(await field.inputValue()).toBe(pi.cwd);
+      await field.press('ArrowDown');
+      await field.press('Escape');
+      expect([await choices.count(), await dialog.isVisible()]).toEqual([0, true]);
       await close();
       // Work in the background has a line of its own above the message box. It
       // is never a row that scrolls away with the messages.
@@ -1510,6 +1593,25 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await output.getByText(/src\/index\.ts:42:rebuildIndex/).click({ modifiers: ['ControlOrMeta'], position: { x: 24, y: 5 } });
       await source.locator('mark').waitFor();
       expect(await line()).toBe('42');
+      await button('Close panel').click();
+      const place = await output.evaluate(el => {
+        const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        while (texts.nextNode()) {
+          const at = texts.currentNode.textContent!.indexOf('plan.txt:2');
+          if (at === -1) continue;
+          const name = new Range(), box = el.getBoundingClientRect();
+          name.setStart(texts.currentNode, at);
+          name.setEnd(texts.currentNode, at + 4);
+          const { x, y, width, height } = name.getBoundingClientRect();
+          return { x: x - box.x + width / 2, y: y - box.y + height / 2 };
+        }
+      });
+      await output.click({ modifiers: ['ControlOrMeta'], position: place });
+      await source.getByText('Read the index').waitFor();
+      expect(await line()).toBe('2');
+      // Its folder stays closed.
+      await page.locator('.crumb').getByText('notes/', { exact: false }).waitFor();
+      expect(await page.locator('.crumb').getByRole('button').count()).toBe(0);
       await button('Close panel').click();
       // A file in a reply opens with a click. An address asks first, unless
       // the key says it is meant.

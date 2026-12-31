@@ -12,6 +12,9 @@ export function localPath(path: string, cwd = '') {
   return cwd && path.startsWith(root) ? path.slice(root.length) : path.replace(/^\.\//, '');
 }
 
+// The server names a file outside the workspace by its whole path.
+export const outsideProject = (path: string) => /^(?:[\\/]|[a-z]:)/i.test(path);
+
 export function Middle({ value }: { value: string }) {
   if (value.length <= 5) return <span title={value} className="truncate">{value}</span>;
   const chars = Array.from(value);

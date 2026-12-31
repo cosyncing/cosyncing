@@ -258,11 +258,13 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   const [space, reserve] = useState(0);
   const id = useId();
   const bar = useRef<Bar>(null);
+  const seen = useRef<{ replay?: string; low: number; high: number; rows: number; px: number }>(undefined);
   const [destination, aim] = useState<{ position: number; fraction: number }>();
   // Set while a step to an earlier message still reads older history. It
   // holds where to go on.
   const looking = useRef<{ replay?: string; at?: number }>(undefined);
   const [landing, land] = useState<Place>();
+  const landed = useRef<Place>(undefined);
   const display = useCallback((rows: Row[]) => displayRows(rows, mode, jump?.key), [mode, jump?.key]);
   const lastJump = useRef<{ key: string }>(undefined);
   const { rows, indices, positions, starts, start, stop: limit, from, to, atStart, atEnd, load, sizes, estimate } =
@@ -326,14 +328,29 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
     const a = starts[item.index]!, b = starts[item.index + 1]!;
     return a + (b - a) * Math.max(0, Math.min(1, (y - item.start) / (item.size || 1)));
   }
-  function nearbyPages(el: HTMLElement, motion?: 'older' | 'newer' | 'jump') {
+  // What a stored row takes on the page, from all that was read so far. Folded steps take next to nothing.
+  function usual(size: number) {
+    const replay = state.disk?.replay;
+    const known = seen.current && seen.current.replay === replay ? seen.current : { replay, low: from, high: from, rows: 0, px: 0 };
+    const fresh = from > known.high || to < known.low ? to - from : Math.max(0, known.low - from) + Math.max(0, to - known.high);
+    if (fresh) {
+      known.low = Math.min(known.low, from);
+      known.high = Math.max(known.high, to);
+      known.rows += fresh;
+      known.px += size * fresh / (to - from);
+    }
+    seen.current = known;
+    return known.rows ? known.px / known.rows : 0;
+  }
+  function nearbyPages(el: HTMLElement, motion?: 'older' | 'newer' | 'jump', moved?: number) {
     const height = el.clientHeight;
     if (!height) return;
     const top = el.scrollTop, bottom = top + height;
     const size = list.getTotalSize();
-    bar.current?.update({ start, stop: limit, top: position(top), bottom: position(bottom),
-      share: height / size * (to - from) / (limit - start || 1),
-      fits: atStart && atEnd && el.scrollHeight <= height }, motion);
+    const row = usual(size - space);
+    bar.current?.update({ start, stop: limit, top: position(top), bottom: position(bottom), height, row,
+      above: (from - start) * row + Math.max(0, top + shift), below: (limit - to) * row + Math.max(0, el.scrollHeight - space - bottom),
+      fits: atStart && atEnd && el.scrollHeight <= height }, motion, moved);
     const margin = Math.max(3000, 3 * height) + 1600;
     const older = !atStart && top <= margin;
     const newer = !atEnd && size - bottom <= margin;
@@ -477,6 +494,7 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   }
   function move(way: 'older' | 'newer' | 'start') {
     const el = container.current!;
+    const moved = Math.abs(el.scrollTop - lastTop.current);
     direction.current = way;
     looking.current = undefined;
     seek(way === 'start' ? 'start' : undefined);
@@ -494,7 +512,7 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
       return;
     }
     remember(el);
-    nearbyPages(el, way);
+    nearbyPages(el, way, moved);
     loadMore();
   }
   useLayoutEffect(() => {
@@ -588,7 +606,8 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
         scroll(list.measurementsCache[index]!.start - shift + (step?.offsetTop ?? 0) + place.top);
         place.position = positions.get(place.key);
         remember(el, true);
-        nearbyPages(el);
+        nearbyPages(el, landing === landed.current ? undefined : 'jump');
+        landed.current = landing;
         return;
       }
     }
@@ -757,6 +776,21 @@ export function sessionControls(state: Snapshot, conversation: Conversation, fai
   return { allowed, why, driveButton, stop, context, used, currentModel };
 }
 
+// A message whose answer never came, and the row it was sent after.
+type Sent = { text: string; last?: string };
+// Your own last message, as rows of a running turn can still change.
+const before = (rows: Row[]) => (rows.findLast(row => row.message.type === 'user-message') ?? rows.at(-1))?.key;
+function arrived(rows: Row[], { text, last }: Sent) {
+  const start = last === undefined ? 0 : rows.findIndex(row => row.key === last) + 1;
+  // Without that row the same words could be from long ago.
+  if (last !== undefined && !start) return false;
+  return rows.slice(start).some(({ message: m }) => {
+    const echo = m.type === 'user-message' ? m.text :
+      m.type === 'event' && m.name === STEERING_MESSAGE_EVENT ? (m.payload as SteeringMessagePayload | undefined)?.text : undefined;
+    return !!echo?.trimStart().startsWith(text.trim());
+  });
+}
+
 export function Composer({ account, conversation, client, state, quoted, dictate, desktop, schedule }: {
   desktop: boolean;
   dictate: import('@cosyncing/client-core').Host['dictate'];
@@ -797,6 +831,14 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     shared.current = texts;
     save(sharedKey, texts);
   }
+  // Leaving the tab or losing the connection ends the wait for an answer.
+  // The conversation then shows whether the message arrived.
+  const sentKey = account + ':sent:' + sessionKey(conversation.ref);
+  const sent = useRef(load<Sent | undefined>(sentKey, undefined));
+  function track(value?: Sent) {
+    sent.current = value;
+    save(sentKey, value);
+  }
   const lastQuote = useRef(quoted);
   const current = useRef(text);
   useEffect(() => {
@@ -806,9 +848,11 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     }
   }, [allowed]);
   function edit(value: string, local = true) {
+    if (local && sent.current) track();
     setText(value);
+    // Another window can hold newer text that it has not shared yet.
+    if (local || load(key, '') === current.current) save(key, value);
     current.current = value;
-    save(key, value);
     editing.current = local;
     clearTimeout(timer.current);
     // Until the choice is made, the other text is the only copy of it.
@@ -820,6 +864,8 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     const attachment = conversation.attachment;
     timer.current = setTimeout(() => {
       if (attachment !== conversation.attachment || !conversation.snapshot().session?.authority?.canMutate) return;
+      // On its way, or already there. As a draft it would come back.
+      if (sent.current?.text === current.current) return;
       const updateId = newId();
       if (pending.current.size >= 32) pending.current.delete(pending.current.values().next().value!);
       pending.current.add(updateId);
@@ -866,6 +912,13 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     else if (shared.current.includes(draft.text)) push();
     else { clearTimeout(timer.current); setConflict({ text: draft.text }); }
   }, [state.draft]);
+  useEffect(() => {
+    if (busy || restoring || sent.current?.text !== current.current || !arrived(state.rows, sent.current)) return;
+    track();
+    fail('');
+    take('');
+    if (files.length) replace([]);
+  }, [state.rows, busy, restoring]);
   function take(value: string) {
     setConflict(undefined);
     share(value);
@@ -895,6 +948,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
       update('');
       const [token, ...args] = text.trim().split(/\s+/);
       const command = state.commands.find(c => '/' + c.name === token);
+      if (!command && text.trim()) track({ text, last: before(state.rows) });
       const overrides = { permissionMode: mode || undefined,
         model: model && { providerID: model.providerID, modelID: model.modelID, variant: model.variant,
           reasoningEffort: effort || undefined, serviceTier: speed || undefined } };
@@ -902,6 +956,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
         args: args.length ? text.trim().slice(command.name.length + 1).trimStart() : undefined, ...overrides } :
         { kind: 'prompt', text, files: staged.length ? staged : undefined,
           ...overrides, draftRevision: rev.current });
+      track();
       if (current.current === text) {
         take('');
         if (reply.draftCleared === false || command && !files.length) {

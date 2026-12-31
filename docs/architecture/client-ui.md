@@ -87,6 +87,11 @@ selected-text menu's **Find file in workspace** action and Ctrl/Cmd-click of a
 selection, or of a file name in any text, use this same flow; an address opens in the
 browser (`transcript_place.dart`). Ordinary prose is not automatically scanned.
 
+An absolute or `~` path outside the workspace opens the same way. The broker answers
+with the file's absolute path, and only then is a path absolute; the client then
+asks for no folder around it. `features.httpFilesOutsideWorkspace` in the broker's
+health says whether the broker does this.
+
 The read-only search API shares the existing file permissions and workspace gate.
 It rejects traversal, skips symlinks and common dependency/cache directories, and
 bounds entries, depth, elapsed time and matches. The UI reports partial results
@@ -274,7 +279,11 @@ and supplement the roster's existing local completion marker.
 Daily tokens and estimated activity come from the source-bound usage service,
 with unavailable and partial disclosures; the usage report, not the overview,
 explains how activity is estimated. They never use session lifetime tokens or
-context-window occupancy as today's usage.
+context-window occupancy as today's usage. For all servers the client adds up
+their reports (`combined_usage.dart`). Each server counts its own hours and days.
+Readings that agree in every ended hour or day come from one Tokdash and count
+once. What cannot be added, such as streaks and the cache rate, is left out, and
+the page names the servers without a report.
 
 Roster rows, session tabs and the overview's queue use original harness artwork
 with the session's own status in its corner: a dot while it works, a question
@@ -290,6 +299,11 @@ thread.
 A session or project name that does not fit scrolls to its end while the mouse
 is over it, or when it is touched and held. The choices of a question wrap
 instead, because touching one selects it.
+
+The directory of a new session is chosen from a list below its field: the pinned
+projects and those of the listed sessions first, then the folders of the server's
+computer from `GET /api/folders`. The apps ask once for each folder and narrow the
+names themselves. An older server has no such route, so only the projects appear.
 
 Projects start collapsed. A project's folder shows a question mark while any
 session in it needs input, the working dot while it is collapsed and one works,

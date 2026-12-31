@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import type { Client, Ref } from '@cosyncing/broker-client';
 import type { Row } from '@cosyncing/client-core';
+import { readError, refused } from './file-data';
 
 // The same texts are files as in the Flutter app (transcript_file_resolution.dart).
 export type FileReference = { path: string; line?: number };
@@ -39,8 +40,9 @@ export function linkedFile(href: string): FileReference | undefined {
 // Exactly this path, then files the conversation named, then their folders,
 // then the server's search.
 export async function findFile(client: Client, target: Ref, { path }: FileReference, rows: Row[]) {
-  const look = (path: string) => client.request('files', { ...target, path }).then(({ stat }) => stat, () => undefined);
-  const exact = await look(path);
+  const stat = (path: string) => client.request('files', { ...target, path }).then(({ stat }) => stat);
+  const look = (path: string) => stat(path).catch(() => undefined);
+  const exact = await stat(path).catch(e => { if (refused(e)) throw Error(readError(e)); });
   if (exact) return { matches: [exact], more: false };
   const wanted = path.replaceAll('\\', '/').replace(/^\.\//, '');
   // Never take a path outside the project for a different file.

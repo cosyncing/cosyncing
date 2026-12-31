@@ -1,6 +1,7 @@
 /**
  * Browsing a session's workspace from the app: list, stat, search, read and
- * download, read-only and bounded, never past the workspace.
+ * download, read-only and bounded. Single files outside the workspace open too,
+ * unless the configuration keeps clients inside it.
  *
  * HTTP workspace browsing is off by default (a loopback peer may be a reverse
  * proxy) and turned on by the owner in the broker's own configuration. The
@@ -8,8 +9,9 @@
  * with the owner's credential exactly as the app makes them.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, parse, relative } from 'node:path';
+import { namesForeignShare } from '../../packages/typescript/broker/src/artifacts/fs-browse.ts';
 import { type Broker, type BrokerClient, startBroker } from '../harness/index.ts';
 import { type InstalledBroker, startInstalledBroker } from '../harness/installed.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-driver.ts';
@@ -20,7 +22,7 @@ const DOWNLOAD_CAP = 4096;
 // Windows strips a trailing space from a file name and refuses a double quote in one.
 const SPACED = POSIX ? ' spaced name.txt ' : ' spaced name.txt';
 
-describe('with workspace browsing enabled in the broker configuration', () => {
+describe('with browsing on and files outside the workspace off', () => {
   let installed: InstalledBroker;
   let owner: BrokerClient;
   let cwd: string;
@@ -34,7 +36,7 @@ describe('with workspace browsing enabled in the broker configuration', () => {
   beforeAll(async () => {
     installed = await startInstalledBroker({
       name: 'workspace-files',
-      features: { httpWorkspaceBrowsing: true },
+      features: { httpWorkspaceBrowsing: true, httpFilesOutsideWorkspace: false },
       env: { COSYNCING_FS_READ_MAX_BYTES: '8', COSYNCING_FS_DOWNLOAD_MAX_BYTES: String(DOWNLOAD_CAP) },
     });
     owner = installed.owner;
@@ -57,7 +59,8 @@ describe('with workspace browsing enabled in the broker configuration', () => {
   afterAll(() => installed?.stop());
 
   test('the broker reports browsing as enabled, and every route still requires a credential', async () => {
-    expect((await owner.get('/api/broker/health')).body.features.httpWorkspaceBrowsing).toBe(true);
+    expect((await owner.get('/api/broker/health')).body.features)
+      .toMatchObject({ httpWorkspaceBrowsing: true, httpFilesOutsideWorkspace: false });
     const anonymous = owner.as({ kind: 'none' });
     expect((await anonymous.get(route('/fs'))).status).toBe(401);
     expect((await anonymous.get(route('/fs/search', { query: 'note.txt' }))).status).toBe(401);
@@ -357,6 +360,92 @@ describe('with workspace browsing enabled in the broker configuration', () => {
   });
 });
 
+test('with browsing on, single files anywhere on the computer open, except the broker\'s own', async () => {
+  const installed = await startInstalledBroker({ name: 'files-anywhere', features: { httpWorkspaceBrowsing: true } });
+  try {
+    const { owner, paths } = installed;
+    const cwd = mkdtempSync(join(paths.home, 'workspace-'));
+    const outside = join(paths.root, 'outside');
+    mkdirSync(join(outside, 'folder'), { recursive: true });
+    writeFileSync(join(outside, 'notes.txt'), 'outside notes');
+    writeFileSync(join(outside, 'plan.png'), 'picture');
+    writeFileSync(join(paths.home, 'todo.txt'), 'in the home folder');
+    const session = await PiBridgeSession.open(owner, { cwd });
+    const device = await pairDevice(owner);
+    const peer = owner.as({ kind: 'peer', peerToken: device.peerToken });
+    const base = `/api/sessions/pi/${encodeURIComponent(session.id)}/fs`;
+    const ask = (route: string, path: string) => peer.get(`${base}${route}?${new URLSearchParams({ path })}`);
+    expect((await owner.get('/api/broker/health')).body.features.httpFilesOutsideWorkspace).toBe(true);
+
+    const spelled = join(outside, 'notes.txt');
+    const answered = spelled.replaceAll('\\', '/');
+    for (const path of [spelled, relative(cwd, spelled)]) {
+      expect((await ask('', path)).body.stat).toMatchObject({ path: answered, type: 'file', size: 13 });
+      expect((await ask('/read', path)).body).toMatchObject({ path: answered, data: 'outside notes' });
+      const download = await ask('/download', path);
+      expect([download.status, download.text]).toEqual([200, 'outside notes']);
+    }
+    expect((await ask('/read', '~/todo.txt')).body.data).toBe('in the home folder');
+    const ticket = await peer.post('/api/media-preview-tickets', { tool: 'pi', sessionId: session.id, path: join(outside, 'plan.png') });
+    expect([ticket.status, (await peer.get(ticket.body.url)).text]).toEqual([201, 'picture']);
+
+    // Folders and the search stay in the workspace.
+    for (const path of [join(outside, 'folder'), '~', '..']) {
+      expect([path, (await ask('', path)).body.code]).toEqual([path, 'PATH_ESCAPE']);
+    }
+    expect((await owner.get(`${base}/search?query=notes.txt`)).body.matches).toEqual([]);
+    expect((await ask('', join(outside, 'gone.txt'))).status).toBe(404);
+
+    // Whoever reads the broker's token is the owner. No spelling and no link leads to it.
+    const state = paths.cosyncingHome;
+    const token = join(state, 'secrets', 'broker-token');
+    expect(existsSync(token)).toBe(true);
+    const ways = [token, join(state, 'config.json'), relative(cwd, token), join(state, 'inbox', '..', 'secrets', 'broker-token')];
+    // A second broker on this computer has one of its own.
+    const second = join(paths.root, 'second');
+    mkdirSync(join(second, 'secrets'), { recursive: true });
+    writeFileSync(join(second, 'secrets', 'broker-token'), 'another token');
+    ways.push(join(second, 'secrets', 'broker-token'));
+    if (POSIX) {
+      symlinkSync(token, join(cwd, 'innocent.txt'));
+      symlinkSync(state, join(outside, 'state-link'));
+      ways.push('innocent.txt', join(outside, 'state-link', 'secrets', 'broker-token'));
+      symlinkSync(spelled, join(cwd, 'linked-notes.txt'));
+      expect((await ask('/read', 'linked-notes.txt')).body.data).toBe('outside notes');
+    }
+    if (process.platform === 'linux') ways.push('/proc/self/environ', '/proc/self/root' + token);
+    for (const path of ways) for (const route of ['', '/read', '/download']) {
+      const refused = await ask(route, path);
+      expect([route, path, refused.status, refused.body?.code]).toEqual([route, path, 400, 'PATH_ESCAPE']);
+    }
+    // A session can also run in a folder that holds the state folder.
+    const above = await PiBridgeSession.open(owner, { cwd: dirname(state) });
+    const inside = await peer.get(`/api/sessions/pi/${encodeURIComponent(above.id)}/fs/read?${new URLSearchParams({ path: relative(dirname(state), token) })}`);
+    expect([inside.status, inside.body.code]).toEqual([400, 'PATH_ESCAPE']);
+    // One that runs somewhere in it keeps its own files, and only those.
+    const own = join(state, 'agents', 'scratch');
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, 'draft.txt'), 'a draft');
+    const below = await PiBridgeSession.open(owner, { cwd: own });
+    const readBelow = (path: string) => peer.get(`/api/sessions/pi/${encodeURIComponent(below.id)}/fs/read?${new URLSearchParams({ path })}`);
+    expect((await readBelow('draft.txt')).body.data).toBe('a draft');
+    expect((await readBelow(join('..', '..', 'config.json'))).body.code).toBe('PATH_ESCAPE');
+    // Files that belong to conversations are kept there as well.
+    mkdirSync(join(state, 'inbox'), { recursive: true });
+    writeFileSync(join(state, 'inbox', 'sent.txt'), 'sent by you');
+    expect((await ask('/read', join(state, 'inbox', 'sent.txt'))).body.data).toBe('sent by you');
+  } finally { await installed.stop(); }
+});
+
+test('a network path is told from the computer\'s own drives', () => {
+  const workspace = 'C:\\work\\project';
+  for (const path of ['\\\\evil.example\\share\\a.png', '//evil.example/share/a.png', '\\\\?\\C:\\a.txt', '\\\\.\\pipe\\a'])
+    expect([path, namesForeignShare(workspace, path)]).toEqual([path, true]);
+  for (const path of ['D:\\a.txt', 'C:/a.txt', '\\\\wsl.localhost\\Ubuntu\\home\\a.txt', '\\\\wsl$\\Ubuntu\\a.txt'])
+    expect([path, namesForeignShare(workspace, path)]).toEqual([path, false]);
+  expect(namesForeignShare('\\\\nas\\work\\project', '\\\\NAS\\work\\other\\a.txt')).toBe(false);
+});
+
 describe('with workspace browsing left at its default', () => {
   let broker: Broker;
   beforeAll(async () => {
@@ -377,5 +466,35 @@ describe('with workspace browsing left at its default', () => {
       const denied = await owner.get(`/api/sessions/pi/${encodeURIComponent(pi.id)}${path}`);
       expect([path, denied.status, denied.body.code]).toEqual([path, 403, 'FS_REMOTE_DISABLED']);
     }
+  });
+
+  test('whoever may start sessions sees the folders to start one in, and no files', async () => {
+    const owner = broker.client();
+    const { home, root, cosyncingHome } = broker.paths;
+    const projects = join(home, 'projects');
+    for (const name of ['zebra', 'atlas', '.hidden']) mkdirSync(join(projects, name), { recursive: true });
+    writeFileSync(join(projects, 'plan.txt'), 'not a folder');
+    if (POSIX) {
+      symlinkSync(join(root, 'workspace'), join(projects, 'linked'));
+      symlinkSync(join(projects, 'plan.txt'), join(projects, 'linked-file'));
+      symlinkSync(join(root, 'gone'), join(projects, 'broken'));
+    }
+    const device = await pairDevice(owner);
+    const peer = owner.as({ kind: 'peer', peerToken: device.peerToken });
+    const folders = async (path?: string) => (await peer.get('/api/folders' + (path === undefined ? '' : `?${new URLSearchParams({ path })}`))).body;
+    const listed = ['.hidden', 'atlas', ...POSIX ? ['linked'] : [], 'zebra'];
+    // The same spellings as creating a session: whole, from the home folder, or with ~.
+    for (const path of [projects, 'projects', '~/projects/']) {
+      expect(await folders(path)).toEqual({ path: projects, parent: home, exists: true, folders: listed });
+    }
+    expect((await folders()).path).toBe(home);
+    expect((await folders()).folders).toContain('projects');
+    expect(await folders('projects/nowhere')).toEqual({ path: join(projects, 'nowhere'), parent: projects, exists: false, folders: [] });
+    expect(await folders('projects/plan.txt')).toMatchObject({ exists: false, folders: [] });
+    expect((await folders(cosyncingHome)).code).toBe('PATH_ESCAPE');
+    expect((await folders(join(cosyncingHome, 'secrets'))).code).toBe('PATH_ESCAPE');
+    if (POSIX) expect((await folders('C:\\projects')).code).toBe('BAD_PARAM');
+    const top = await folders(parse(home).root);
+    expect([top.exists, 'parent' in top]).toEqual([true, false]);
   });
 });

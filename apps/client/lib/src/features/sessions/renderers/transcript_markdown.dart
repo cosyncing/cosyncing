@@ -1007,6 +1007,17 @@ void _parseInlineInto(
       continue;
     }
 
+    // The asterisks of src/*.ts, lib/**/*.ts and 2*3*4 mean themselves.
+    if (char == '*' && i > 0) {
+      final run = _runLength(source, i, '*');
+      if (source[i - 1] == '/' ||
+          run == 1 && _asciiWord.hasMatch(source[i - 1])) {
+        buffer.write('*' * run);
+        i += run;
+        continue;
+      }
+    }
+
     // Strong: ** or __ (checked before single-marker emphasis).
     if ((char == '*' || char == '_') && source.startsWith(char * 2, i)) {
       final marker = char * 2;
@@ -1197,6 +1208,8 @@ _LinkMatch? _matchLink(String source, int start) {
   }
   return _LinkMatch(label, href.trim(), hrefEnd + 1);
 }
+
+final RegExp _asciiWord = RegExp('[A-Za-z0-9]');
 
 /// A quoted title ending a bare destination: `(path "Title")`.
 final RegExp _trailingLinkTitle = RegExp(

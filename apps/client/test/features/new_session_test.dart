@@ -3,6 +3,7 @@ import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/feature/cosyncing_app.dart';
@@ -187,6 +188,93 @@ void main() {
       },
       platform: TargetPlatform.android,
     );
+  });
+
+  group('the directory', () {
+    const field = Key('new-session-directory');
+    final list = find.byKey(const Key('folder-choices'));
+    Finder row(String label) => find.descendant(
+      of: list,
+      matching: find.text(label, findRichText: true),
+    );
+
+    featureTest(
+      'offers the projects, then leads through the folders of the server by '
+      'taps alone, and says when a folder does not exist',
+      (f) async {
+        final studio = studioWithAgents(f)
+          ..folders = {
+            '/': ['data'],
+            '/data': ['.config', 'code', 'photos'],
+            '/data/code': ['atlas', 'website'],
+            '/data/code/atlas': [],
+          };
+        await f.storage.seedServer(studio);
+        final app = await f.launch();
+        await app.openNewSession();
+        String typed() =>
+            app.tester.widget<TextField>(find.byKey(field)).controller!.text;
+        // Nobody asked for folders yet.
+        expect(studio.requestsTo('/api/folders'), isEmpty);
+
+        await app.tester.tap(find.byKey(field));
+        await app.pumpUntil(
+          () => row('photos').evaluate().isNotEmpty,
+          reason: 'the folders of the home folder',
+        );
+        expect(row('/work/app'), findsOneWidget);
+        expect(row('.config'), findsNothing);
+
+        await app.tester.tap(row('code'));
+        await app.pumpUntil(
+          () => row('website').evaluate().isNotEmpty,
+          reason: 'the folders in the chosen one',
+        );
+        expect(typed(), '~/code/');
+        await app.tester.tap(row(en.newSessionFolderUp));
+        await app.pumpUntil(
+          () => row('photos').evaluate().isNotEmpty,
+          reason: 'the folder above',
+        );
+        expect(typed(), '~/');
+
+        // The keyboard does the same: Tab completes, the arrows choose.
+        await app.enterText(find.byKey(field), '~/co');
+        await app.settle();
+        await app.tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await app.pumpUntil(
+          () => row('website').evaluate().isNotEmpty,
+          reason: 'the completed folder',
+        );
+        await app.tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await app.tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await app.tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await app.settle();
+        expect(typed(), '~/code/atlas/');
+
+        await app.enterText(find.byKey(field), '~/code/nowhere');
+        await app.settle();
+        expect(find.text(en.newSessionFolderMissing), findsOneWidget);
+
+        // A project is the whole answer, so the list closes.
+        await app.enterText(find.byKey(field), 'app');
+        await app.settle();
+        await app.tester.tap(row('/work/app'));
+        await app.settle();
+        expect([typed(), list.evaluate().length], ['/work/app', 0]);
+      },
+    );
+
+    featureTest('an older server still offers its projects', (f) async {
+      final studio = studioWithAgents(f);
+      await f.storage.seedServer(studio);
+      final app = await f.launch();
+      await app.openNewSession();
+      await app.tester.tap(find.byKey(field));
+      await app.settle();
+      expect(row('/work/app'), findsOneWidget);
+      expect(find.text(en.newSessionFolderMissing), findsNothing);
+    });
   });
 
   group('creating', () {

@@ -825,6 +825,8 @@ class SessionFileBrowserController
     SessionFileBrowserRepository repository,
     String path,
   ) async {
+    // The server lists no folder outside the workspace.
+    if (isOutsideWorkspace(path)) return;
     final parent = SessionFileReference(rawPath: path).parent.rawPath;
     final normalized = normalizeSessionFilePath(parent);
     if (normalized == state.currentPath && state.result != null) return;
@@ -857,7 +859,7 @@ class SessionFileBrowserController
 
   /// Reads [entry] into [SessionFilePreview] when it is previewable text.
   Future<SessionFilePreview?> previewFile(FsDirEntry entry) async {
-    if (entry.type != 'file') {
+    if (entry.type != 'file' && entry.type != 'symlink') {
       state = state.copyWith(
         phase: SessionFileBrowserPhase.ready,
         notice: SessionFileBrowserNotice.previewTextOnly,
@@ -1035,6 +1037,11 @@ sessionFileBrowserControllerProvider = NotifierProvider.autoDispose
       SessionFileBrowserKey
     >(SessionFileBrowserController.new);
 
+/// Whether the server's answer for a file lies outside the workspace: only
+/// then is it absolute.
+bool isOutsideWorkspace(String path) =>
+    path.startsWith('/') || RegExp('^[a-zA-Z]:').hasMatch(path);
+
 /// Normalizes a cwd-relative POSIX path for UI navigation.
 String normalizeSessionFilePath(String path) {
   final normalized = path.replaceAll(r'\', '/').trim();
@@ -1052,7 +1059,7 @@ String userMessageForSessionFileError(BrokerException exception) {
   return switch (exception.error?.code) {
     'NOT_FOUND' => 'Path not found.',
     'NO_CWD' => 'This session does not have a current working directory yet.',
-    'PATH_ESCAPE' => 'That path is outside the session workspace.',
+    'PATH_ESCAPE' => "The server doesn't open this path.",
     'PATH_SYMLINK' => 'Symlink targets are not readable from the app.',
     'NOT_REGULAR_FILE' => 'Only regular files can be previewed or downloaded.',
     'NOT_DIRECTORY' => 'That path is not a directory.',

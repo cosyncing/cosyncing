@@ -896,6 +896,12 @@ class BrokerClient {
     return ModeCatalogResponse.fromJson(response);
   }
 
+  /// The folders in [path], read as the directory of a new session is.
+  Future<FolderListing> listFolders(String path) async =>
+      FolderListing.fromJson(
+        await _get<Map<String, dynamic>>(_resolver.foldersEndpoint(path)),
+      );
+
   /// Reads this server's ordered projects and sessions.
   Future<RosterPins> getPins() async => RosterPins.fromJson(
     await _get<Map<String, dynamic>>(_resolver.pinsEndpoint),

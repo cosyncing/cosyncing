@@ -326,6 +326,10 @@ class FakeBroker {
 
   /// Advertise shared pins only in journeys exercising the new contract.
   bool supportsPins = false;
+
+  /// The folders of the server's computer by their whole path, for journeys
+  /// that choose one. The home folder is `/data`. Null is an older server.
+  Map<String, List<String>>? folders;
   var _pinsRevision = 0;
   List<Map<String, dynamic>> _pins = [];
 
@@ -902,6 +906,21 @@ class FakeBroker {
             'kind': principal,
             'roles': principal == 'peer' ? ['peer'] : ['owner'],
           },
+        });
+      case ('GET', '/api/folders') when folders != null:
+        final asked = request.uri.queryParameters['path']!;
+        final path = asked
+            .replaceFirst(RegExp('^(~/?)?(?!/)'), '/data/')
+            .replaceFirst(RegExp(r'(?<=.)/$'), '');
+        final names = folders![path];
+        return FakeBrokerResponse(200, {
+          'path': path,
+          if (path != '/')
+            'parent': path.lastIndexOf('/') == 0
+                ? '/'
+                : path.substring(0, path.lastIndexOf('/')),
+          'exists': names != null,
+          'folders': names ?? const <String>[],
         });
       case ('GET', '/api/pins') when supportsPins:
         return FakeBrokerResponse(200, _pinList);

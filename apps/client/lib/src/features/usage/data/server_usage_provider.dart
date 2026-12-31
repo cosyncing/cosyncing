@@ -7,6 +7,7 @@ import 'package:cosyncing_client/src/features/connection/provider/connection_pro
 import 'package:cosyncing_client/src/features/schedules/platform/device_time_zone.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_report_api.dart';
+import 'package:cosyncing_client/src/features/usage/model/combined_usage.dart';
 import 'package:cosyncing_client/src/features/usage/model/multi_server_usage.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_period.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -139,6 +140,71 @@ serverUsageProvider = StreamProvider.autoDispose
           pending: profiles.any(
             (p) => !results.containsKey(RosterSource.ofProfile(p)),
           ),
+        );
+      });
+    });
+
+/// The usage of all servers in one period, as far as they have answered.
+///
+/// `waiting` names the servers still asked, `missing` those without a report
+/// for the period, and `shared` the servers whose equal readings count once.
+typedef CombinedUsage = ({
+  UsageReport? report,
+  List<String> waiting,
+  List<String> missing,
+  List<List<String>> shared,
+});
+
+/// The combined report of all saved servers for one window. It grows as they
+/// answer, so that one that is offline does not hold up the others.
+final AutoDisposeStreamProviderFamily<CombinedUsage, UsageReportQuery>
+combinedUsageProvider = StreamProvider.autoDispose
+    .family<CombinedUsage, UsageReportQuery>((ref, query) {
+      final profiles = ref.watch(savedServersProvider);
+      final window = resolveUsageWindow(
+        query.period,
+        ref.watch(usageNowProvider)(),
+        offset: query.offset,
+      );
+      final reads = readServers<UsageReportResponse>(
+        ref,
+        profiles,
+        (client, _) =>
+            client.getTokdashReport(from: window.from, to: window.to),
+        // The broker allows a full minute for a cold Tokdash scan.
+        timeout: const Duration(seconds: 65),
+      );
+      return reads.map((results) {
+        final readings = <UsageReading>[];
+        final waiting = <String>[];
+        final missing = <String>[];
+        for (final profile in profiles) {
+          final read = results[RosterSource.ofProfile(profile)];
+          final report = read?.value?.report;
+          if (read == null) {
+            waiting.add(profile.displayName);
+          } else if (report == null ||
+              report.needsTokdashUpgrade ||
+              !report.range.recognized) {
+            missing.add(profile.displayName);
+          } else {
+            readings.add((names: [profile.displayName], report: report));
+          }
+        }
+        final sources = distinctUsage(
+          readings,
+          oneDay: window.from == window.to,
+        );
+        return (
+          report: sources.isEmpty
+              ? null
+              : combineUsage([for (final source in sources) source.report]),
+          waiting: waiting,
+          missing: missing,
+          shared: [
+            for (final source in sources)
+              if (source.names.length > 1) source.names,
+          ],
         );
       });
     });

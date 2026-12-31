@@ -5,12 +5,16 @@
  * `hub.ts`: resolve-path is checked against session cwd, and `lstat` is used so symlink hops are not
  * followed. All helpers are path-local, non-writing, and throw narrow typed errors for precise API
  * responses.
+ *
+ * With a {@link FileReach}, a single file outside the workspace, or behind a link, can be read too.
+ * Folders are listed and searched only inside the workspace.
  */
 import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { readdir, readlink, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { FsDirEntry, FsDirectoryResult, FsNodeInfo, FsReadResult, FsRejectCode } from '@cosyncing/protocol';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
+import type { FolderListing, FsDirEntry, FsDirectoryResult, FsNodeInfo, FsReadResult, FsRejectCode } from '@cosyncing/protocol';
 
 export const DEFAULT_FS_READ_CAP_BYTES = 1024 * 1024;
 
@@ -149,6 +153,25 @@ function ancestorChain(target: string): string[] {
   return chain.reverse();
 }
 
+/** Expand the broker host's own home. `~user` stays a literal relative name. */
+function expandHome(raw: string): string {
+  if (raw !== '~' && !raw.startsWith('~/') && !raw.startsWith(`~${sep}`)) return raw;
+  const home = homedir();
+  if (!home) return raw;
+  return raw === '~' ? home : join(home, raw.slice(2));
+}
+
+/**
+ * Whether a Windows path names another computer or a device. Merely looking at such a path signs in
+ * to that computer with the user's account, and the path can come from a chat. The computer's own
+ * WSL and the share that holds the workspace are known places.
+ */
+export function namesForeignShare(baseDir: string, target: string): boolean {
+  const { root } = win32.parse(win32.normalize(target));
+  return root.startsWith('\\\\') && !/^\\\\wsl(?:\.localhost|\$)\\/i.test(root)
+    && root.toLowerCase() !== win32.parse(win32.normalize(baseDir)).root.toLowerCase();
+}
+
 /**
  * Rewrite an absolute or `~`-prefixed request into the workspace-relative form `assertSafePath`
  * already accepts. Transcript file mentions are overwhelmingly absolute (claude's `file_path`,
@@ -165,17 +188,13 @@ export function toWorkspaceRelative(baseDir: string, raw: string | null | undefi
   // A NUL byte is `assertSafePath`'s BAD_PARAM, not ours; hand it back unexamined.
   if (raw.includes('\0')) return raw;
 
-  let candidate = raw;
-  if (raw === '~' || raw.startsWith('~/') || raw.startsWith(`~${sep}`)) {
-    // Only the broker host's own home. `~user` is not expanded — it stays a literal relative name.
-    const home = homedir();
-    if (!home) return raw;
-    candidate = raw === '~' ? home : join(home, raw.slice(2));
-  } else if (!isAbsolute(raw)) {
-    return raw;
-  }
+  const candidate = expandHome(raw);
+  if (!isAbsolute(candidate)) return raw;
 
   if (!baseDir) throw new FsBrowseError('NO_CWD', 'session has no workspace root');
+  if (process.platform === 'win32' && namesForeignShare(baseDir, candidate)) {
+    throw new FsBrowseError('PATH_ESCAPE', 'network paths outside the workspace are not opened');
+  }
   const target = resolve(candidate);
   const base = resolve(baseDir);
   if (isWithin(base, target)) return relative(base, target) || '.';
@@ -203,6 +222,70 @@ export function toWorkspaceRelative(baseDir: string, raw: string | null | undefi
   throw new FsBrowseError('PATH_ESCAPE', 'path escapes workspace root');
 }
 
+/** Lets a request reach single files outside the workspace. Without one, today's workspace limits hold. */
+export interface FileReach {
+  /** This broker's state folder. It holds the credentials that make a device the owner. */
+  stateHome: string;
+}
+
+/** Parts of a state folder that hold the files of conversations, not the broker's own. */
+const CONVERSATION_FOLDERS = new Set(['inbox', 'session-outbox']);
+
+/**
+ * Whether a real path belongs to the broker itself. A state folder is recognised by the token in it,
+ * so another spelling of its path, or a second broker on the same computer, makes no difference.
+ * What a session's own workspace holds stays readable, wherever that workspace is: only folders
+ * from `workspace` down are looked at when it is given.
+ */
+function belongsToBroker(abs: string, { stateHome }: FileReach, workspace?: string): boolean {
+  // Linux shows a process's environment and memory as files, this broker's with its token included.
+  if (process.platform === 'linux' && isWithin('/proc', abs)) return true;
+  const home = realPath(stateHome) ?? resolve(stateHome);
+  const chain = ancestorChain(abs);
+  return chain.some((folder, index) =>
+    (!workspace || isWithin(workspace, folder))
+    && (folder === home || existsSync(join(folder, 'secrets', 'broker-token')))
+    && !CONVERSATION_FOLDERS.has(basename(chain[index + 1] ?? '')));
+}
+
+/** The path the system uses, with links, letter case and Windows short names resolved. */
+function realPath(path: string): string | undefined {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    // Some Windows file systems, WSL's among them, only answer the plain walk.
+    try {
+      return realpathSync(path);
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+/**
+ * The file a request names. `rel` is workspace-relative, or absolute for a file only `reach` opens.
+ * `refusal` is then the workspace's own answer, which still holds for a folder.
+ */
+function locate(baseDir: string, raw: string | null | undefined, reach?: FileReach): { abs: string; rel: string; refusal?: FsBrowseError } {
+  try {
+    const inside = assertSafePath(baseDir, toWorkspaceRelative(baseDir, raw));
+    // A session can run in the home folder, with the state folder inside its workspace.
+    if (reach && belongsToBroker(realPath(inside.abs) ?? inside.abs, reach, realPath(baseDir))) throw brokerOnly();
+    return inside;
+  } catch (error) {
+    if (!reach || typeof raw !== 'string' || !(error instanceof FsBrowseError)
+      || error.code !== 'PATH_ESCAPE' && error.code !== 'PATH_SYMLINK') throw error;
+    const requested = resolve(baseDir, expandHome(raw));
+    if (process.platform === 'win32' && namesForeignShare(baseDir, requested)) throw error;
+    const abs = realPath(requested);
+    if (!abs) throw new FsBrowseError('NOT_FOUND', `path not found: ${toPosixPath(requested)}`);
+    if (belongsToBroker(abs, reach)) throw brokerOnly();
+    return { abs, rel: toPosixPath(requested), refusal: error };
+  }
+}
+
+const brokerOnly = () => new FsBrowseError('PATH_ESCAPE', 'path escapes workspace root into the folder of the broker itself');
+
 function nodeInfo(abs: string, rel: string): FsNodeInfo {
   let st;
   try {
@@ -223,9 +306,46 @@ function nodeInfo(abs: string, rel: string): FsNodeInfo {
   };
 }
 
-export function readSessionStat(cwd: string, rawPath: string | null | undefined): FsNodeInfo {
-  const { abs, rel } = assertSafePath(cwd, toWorkspaceRelative(cwd, rawPath));
-  return nodeInfo(abs, rel);
+export function readSessionStat(cwd: string, rawPath: string | null | undefined, reach?: FileReach): FsNodeInfo {
+  const { abs, rel, refusal } = locate(cwd, rawPath, reach);
+  const info = nodeInfo(abs, rel);
+  if (refusal && info.isDirectory) throw refusal;
+  return info;
+}
+
+/** More names than anybody reads. The answer says when a folder has more. */
+const FOLDER_LIMIT = 2000;
+
+/**
+ * The folders in a folder, for choosing where a session starts. The caller has already resolved
+ * what was typed into `abs`. Files are never named.
+ */
+export async function listFolders(abs: string, stateHome: string): Promise<FolderListing> {
+  const foreign = (path: string) => process.platform === 'win32' && namesForeignShare(homedir(), path);
+  if (foreign(abs)) throw new FsBrowseError('PATH_ESCAPE', 'folders on other computers are not listed');
+  if (belongsToBroker(realPath(abs) ?? abs, { stateHome })) throw new FsBrowseError('PATH_ESCAPE', 'the folder of the broker itself is not listed');
+  const parent = dirname(abs);
+  const answer = { path: abs, ...(parent !== abs && { parent }) };
+  let entries;
+  try {
+    entries = await readdir(abs, { withFileTypes: true });
+  } catch (error) {
+    // A folder this account may not read is still one a session can start in.
+    const { code } = error as NodeJS.ErrnoException;
+    return { ...answer, exists: code === 'EACCES' || code === 'EPERM', folders: [] };
+  }
+  const leadsToFolder = async (name: string) => {
+    const link = join(abs, name);
+    try {
+      return !foreign(await readlink(link)) && (await stat(link)).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const names = await Promise.all(entries.map(async entry =>
+    entry.isDirectory() || entry.isSymbolicLink() && await leadsToFolder(entry.name) ? entry.name : undefined));
+  const folders = names.filter(name => name !== undefined).sort((a, b) => a.localeCompare(b));
+  return { ...answer, exists: true, folders: folders.slice(0, FOLDER_LIMIT), ...(folders.length > FOLDER_LIMIT && { truncated: true }) };
 }
 
 export function readSessionDirectory(cwd: string, rawPath: string | null | undefined): FsDirectoryResult {
@@ -281,8 +401,9 @@ export function readSessionFile(
   rawPath: string | null | undefined,
   maxBytes: number,
   capBytes = DEFAULT_FS_READ_CAP_BYTES,
+  reach?: FileReach,
 ): FsReadResult {
-  const { abs, rel } = assertSafePath(cwd, toWorkspaceRelative(cwd, rawPath));
+  const { abs, rel } = locate(cwd, rawPath, reach);
   const safeCap = Number.isFinite(capBytes) ? Math.max(1, Math.floor(capBytes)) : DEFAULT_FS_READ_CAP_BYTES;
   const maxRaw = Number.isFinite(maxBytes) ? Math.max(1, Math.floor(maxBytes)) : safeCap;
   const max = Math.min(maxRaw, safeCap);
@@ -322,8 +443,9 @@ export function prepareSessionDownload(
   baseDir: string,
   rawPath: string | null | undefined,
   maxBytes: number,
+  reach?: FileReach,
 ): FsDownloadResult {
-  const { abs, rel } = assertSafePath(baseDir, toWorkspaceRelative(baseDir, rawPath));
+  const { abs, rel } = locate(baseDir, rawPath, reach);
   let st;
   try {
     st = lstatSync(abs);

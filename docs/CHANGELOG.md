@@ -39,6 +39,19 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   copied lines keep their line breaks.
 - Settings in the phone and browser apps has a search. It finds a setting by its
   name or explanation and opens its page at that place.
+- Files anywhere on the server's computer open from a conversation by their path, in
+  all apps, also through links. Folders and the search stay in the project. The
+  server's own folder with its keys stays closed. Devices with file access can then
+  read what the server's account can read; `features.httpFilesOutsideWorkspace: false`
+  in `~/.cosyncing/config.json` turns this off.
+- The directory of a new session is chosen from a list, in all apps: your projects
+  first, then the folders of the server's computer, one after the other. The field
+  shows the whole path and says when a folder does not exist. With a keyboard, Tab
+  completes a name.
+- Usage overview in the phone and browser apps can add up all your servers, with
+  agents, models, projects, days and share cards for every period. It names servers
+  that gave no report. Two that read the same usage, such as Windows and its WSL,
+  count once, also in Overview.
 
 ### Changed
 
@@ -54,12 +67,24 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   waiting for, and after a few seconds that it is slow to answer.
 - On a phone, hold a tab briefly and move it to change the order. Hold it longer to
   rename the session. Long titles leave room for the next tab.
+- The filters of the desktop app no longer offer the last 30 days. Choose dates for
+  a time further back.
 
 ### Fixed
 
+- In the desktop app, the scroll bar of a conversation moves evenly while you
+  scroll. Folded steps made it leap, and long answers made it crawl.
+- In the desktop app, the arrow of a session closes its list of subagents while
+  they work too, also under Pinned.
+- In the desktop app, a message you sent just before leaving the session no longer
+  waits in the message box as if it was unsent. If it did not arrive, it stays there.
+- In the phone and browser apps, the bar beside a conversation moves evenly while you
+  scroll and keeps its length. Long answers made it crawl, short steps made it leap.
 - In the phone and browser apps, the hourly chart on Overview no longer disappears
   when one server is in another time zone. That server is named below the chart
   with its total.
+- The hours below the chart "When you work" in Usage overview stand under their bars.
+- In the phone and browser apps, paths such as `src/*.ts` keep their asterisks in messages.
 
 ## 0.17.0 — 2026-12-31
 

@@ -415,6 +415,29 @@ void main() {
         },
       );
 
+      test('a file outside the workspace opens by its whole path', () async {
+        const path = '/data/notes.txt';
+        repository.listingsByPath['~/notes.txt'] = _file(path);
+        repository.readResult = const FsReadResult(
+          path: path,
+          size: 5,
+          limit: sessionFilePreviewDefaultMaxBytes,
+          truncated: false,
+          encoding: 'utf8',
+          data: 'notes',
+          mimeType: 'text/plain',
+        );
+
+        final preview = await container
+            .read(sessionFileBrowserControllerProvider(browserKey).notifier)
+            .openReference(const SessionFileReference(rawPath: '~/notes.txt'));
+
+        expect((preview?.path, preview?.text), (path, 'notes'));
+        expect(repository.lastReadPath, path);
+        // The folder around it stays closed, so nobody asks for it.
+        expect(repository.listedPaths, ['~/notes.txt']);
+      });
+
       test(
         'a previewable file returns a preview carrying the line anchor',
         () async {

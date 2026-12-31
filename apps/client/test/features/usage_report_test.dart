@@ -309,6 +309,38 @@ void main() {
       await app.settle();
       expect(find.textContaining(en.serverReporting(1, 1)), findsOneWidget);
       expect(app.activeServer?.baseUri, studio.baseUri);
+
+      // The details open on the servers Overview shows. They add those up,
+      // and name the ones left out.
+      Finder inPage(String key, String text) => find.descendant(
+        of: find.byKey(Key(key)),
+        matching: find.text(text),
+      );
+      Finder hero(String text) => inPage('usage-report-hero', text);
+      await app.tapKey('usage-scope-all');
+      await app.waitFor(coverage(1));
+      await app.tapKey('workspace-overview-usage-details');
+      await app.waitFor(find.text(en.usageServersMissing('Lab')));
+      expect(hero('104'), findsOneWidget);
+      expect(inPage('usage-report-agents', '10.1B'), findsOneWidget);
+      lab.reachable = true;
+      labTokens = 205;
+      labDay = null;
+      zone = 'Australia/Perth';
+      await app.tapKey('usage-scope-current');
+      await app.waitFor(hero('104'));
+      expect(find.byKey(const Key('usage-server-notes')), findsNothing);
+      await app.tapKey('usage-scope-all');
+      await app.waitFor(hero('309'));
+      expect(find.byKey(const Key('usage-server-notes')), findsNothing);
+      expect(inPage('usage-report-agents', '20.2B'), findsOneWidget);
+      // Both have worked the same days of the week: one Tokdash, read twice.
+      await app.tap(find.text(en.usagePeriodWeek));
+      await app.waitFor(find.text(en.usageServersShared('Lab, Studio')));
+      expect(hero('205'), findsOneWidget);
+      expect(inPage('usage-report-agents', '10.1B'), findsOneWidget);
+      expect(second.windows.last, first.windows.last);
+      expect(app.activeServer?.baseUri, studio.baseUri);
     },
   );
 

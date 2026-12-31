@@ -1779,7 +1779,7 @@ void main() {
       );
     });
 
-    testWidgets('renders Files tab with breadcrumbs and disabled symlink row', (
+    testWidgets('renders Files tab with breadcrumbs, and a link opens', (
       tester,
     ) async {
       final brokerClient = FakeBrokerClient()
@@ -1846,14 +1846,12 @@ void main() {
       expect(find.text('nested'), findsOneWidget);
       expect(find.text('notes.txt'), findsOneWidget);
       expect(find.text('linked'), findsOneWidget);
-      expect(
-        tester
-            .widget<ListTile>(
-              find.byKey(const ValueKey('session-detail-files-row-src/linked')),
-            )
-            .enabled,
-        isFalse,
+      // Where it leads, and whether that may be read, is for the server to say.
+      await tester.tap(
+        find.byKey(const ValueKey('session-detail-files-row-src/linked')),
       );
+      await tester.pumpAndSettle();
+      expect(brokerClient.fsReadPaths, ['src/linked']);
     });
 
     testWidgets('shows FS_REMOTE_DISABLED as Files empty state', (

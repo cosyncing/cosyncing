@@ -41,8 +41,8 @@ ranges. The opaque URL authorizes only that file, expires after six hours,
 and is revoked by `DELETE` when the preview closes. The broker holds at most
 256 capabilities; restarting it discards them. Paired-device generation and
 file authorization are checked on every request. Workspace previews still
-require the owner's HTTP workspace-browsing setting and the existing jailed
-path and symlink checks. Export-only artifacts cannot be previewed.
+require the owner's HTTP workspace-browsing setting and the same path and
+symlink checks as a read. Export-only artifacts cannot be previewed.
 The workspace root is bound at issuance, so seeking does not rediscover the
 session roster or retarget the capability when the session changes directory.
 

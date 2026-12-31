@@ -97,6 +97,7 @@ const AUTHORIZATION: Record<string, Partial<Record<Method, Rule>>> = {
   '/api/media-preview-tickets': { POST: 'files' },
   // These handlers require a live file capability instead of broker headers.
   '/api/media-previews/{id}': { GET: 'public', HEAD: 'public', DELETE: 'public' },
+  '/api/folders': { GET: 'drive' },
   '/api/pins': { GET: 'drive', PUT: 'drive' },
   '/api/projects/rename': { PATCH: 'drive', POST: 'drive' },
   '/api/push/wake': { POST: 'owner' },
