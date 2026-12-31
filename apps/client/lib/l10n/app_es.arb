@@ -2265,5 +2265,18 @@
   "serverRosterSearch": "Servidor, proyecto o sesión",
   "serverShowMore": "Mostrar {count} más",
   "serverShowLess": "Mostrar menos",
-  "serverIconLabel": "{icon, select, laptop{Portátil} monitor{Escritorio} server{Servidor} cloud{Nube} home{Casa} office{Oficina} globe{Mundo} raspberry{Frambuesa} terminal{Terminal} chip{Chip} rocket{Cohete} star{Estrella} tower{Torre} gpu{GPU} router{Rúter} board{Placa Pi} other{Escritorio}}"
+  "serverIconLabel": "{icon, select, laptop{Portátil} monitor{Escritorio} server{Servidor} cloud{Nube} home{Casa} office{Oficina} globe{Mundo} raspberry{Frambuesa} terminal{Terminal} chip{Chip} rocket{Cohete} star{Estrella} tower{Torre} gpu{GPU} router{Rúter} board{Placa Pi} other{Escritorio}}",
+  "savedConversationsTitle": "Conversaciones guardadas",
+  "savedConversationsHelp": "Conversaciones completas en este dispositivo, legibles sin conexión. Los archivos y las imágenes no se guardan.",
+  "savedConversationsUsage": "{bytes} · {count, plural, one {1 conversación} other {{count} conversaciones}}",
+  "savedConversationsWhen": "Guardar",
+  "savedConversationsCharging": "Al cargar",
+  "savedConversationsWifi": "Con wifi",
+  "savedConversationsOpened": "Solo las que abro",
+  "savedConversationsWhenHelp": "Pestañas abiertas, sesiones fijadas y los últimos 7 días, solo con wifi. Nunca se usan datos móviles.",
+  "savedConversationsNothing": "Nada",
+  "savedConversationsRoom": "Espacio",
+  "savedConversationsRoomHelp": "Cuando se llena, se quitan las conversaciones abiertas hace más tiempo.",
+  "savedConversationsClear": "Borrar las conversaciones guardadas",
+  "savedConversationsCleared": "Se borraron las conversaciones guardadas"
 }

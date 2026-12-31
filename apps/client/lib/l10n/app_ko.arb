@@ -2265,5 +2265,18 @@
   "serverRosterSearch": "서버, 프로젝트 또는 세션",
   "serverShowMore": "{count}개 더 보기",
   "serverShowLess": "간략히 보기",
-  "serverIconLabel": "{icon, select, laptop{노트북} monitor{데스크톱} server{서버} cloud{클라우드} home{집} office{사무실} globe{지구} raspberry{라즈베리} terminal{터미널} chip{칩} rocket{로켓} star{별} tower{타워} gpu{GPU} router{라우터} board{Pi 보드} other{데스크톱}}"
+  "serverIconLabel": "{icon, select, laptop{노트북} monitor{데스크톱} server{서버} cloud{클라우드} home{집} office{사무실} globe{지구} raspberry{라즈베리} terminal{터미널} chip{칩} rocket{로켓} star{별} tower{타워} gpu{GPU} router{라우터} board{Pi 보드} other{데스크톱}}",
+  "savedConversationsTitle": "저장된 대화",
+  "savedConversationsHelp": "대화 전체를 이 기기에 저장하여 연결 없이도 읽을 수 있습니다. 파일과 그림은 저장하지 않습니다.",
+  "savedConversationsUsage": "{bytes} · 대화 {count}개",
+  "savedConversationsWhen": "저장할 대화",
+  "savedConversationsCharging": "충전 중",
+  "savedConversationsWifi": "Wi-Fi 연결 시",
+  "savedConversationsOpened": "내가 연 대화만",
+  "savedConversationsWhenHelp": "열린 탭, 고정한 세션, 지난 7일의 대화를 Wi-Fi에서만 저장합니다. 모바일 데이터는 사용하지 않습니다.",
+  "savedConversationsNothing": "저장 안 함",
+  "savedConversationsRoom": "사용할 공간",
+  "savedConversationsRoomHelp": "가득 차면 가장 오래전에 연 대화부터 삭제합니다.",
+  "savedConversationsClear": "저장된 대화 지우기",
+  "savedConversationsCleared": "저장된 대화를 지웠습니다"
 }

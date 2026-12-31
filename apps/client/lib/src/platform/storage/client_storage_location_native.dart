@@ -23,6 +23,12 @@ DriftNativeOptions? clientDatabaseOptions() => Platform.isMacOS
       )
     : null;
 
+/// Saved conversations can always be read again from their server. The cache
+/// folder keeps them out of device backups, which have small limits.
+DriftNativeOptions? conversationDatabaseOptions() => const DriftNativeOptions(
+  databaseDirectory: getApplicationCacheDirectory,
+);
+
 Future<ClientStorageLocation> _macosLocation() => _macos ??= () async {
   final environment = Platform.environment;
   final home = environment['HOME'];

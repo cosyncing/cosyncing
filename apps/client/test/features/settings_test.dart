@@ -21,6 +21,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_archive.dart';
 import 'package:cosyncing_client/src/features/sessions/sessions.dart';
 import 'package:cosyncing_client/src/features/settings/controller/locale_controller.dart';
 import 'package:cosyncing_client/src/features/settings/data/conversation_display_store.dart';
@@ -440,11 +441,25 @@ void main() {
           updatedAt: f.now(),
         ),
       );
+      final archive = f.storage.conversations;
+      Future<void> saveWhole() => archive.start(
+        source,
+        cachedSession,
+        const SavedPart(rows: [], end: 'b1'),
+        title: 'Fix login',
+        usedAt: 1,
+      );
+      await saveWhole();
       final app = await f.launch(
         initialLocation: generalSettingsRoute,
         viewport: FeatureViewport.phone,
       );
       await app.tapKey('settings-storage');
+      await app.waitFor(find.textContaining(' · 1 conversation'));
+      await app.tapKey('saved-conversations-clear');
+      await app.waitFor(find.text(en.savedConversationsCleared));
+      expect((await archive.measure()).count, 0);
+      await saveWhole();
       await app.reveal(find.text(en.storageDataDescription));
       expect(find.text(en.storageDataDescription), findsOneWidget);
       await app.tapKey('storage-clear-cache');
@@ -461,6 +476,7 @@ void main() {
       await app.waitFor(find.byKey(const Key('storage-clear-cache-confirm')));
       await app.tapKey('storage-clear-cache-confirm');
       await app.waitFor(find.text(en.sessionAllCacheCleared));
+      expect((await archive.measure()).count, 0);
       expect(
         await transcripts.load(
           sessionKey: cachedSession,

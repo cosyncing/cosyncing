@@ -7727,5 +7727,37 @@
         "type": "String"
       }
     }
-  }
+  },
+  "savedConversationsTitle": "Saved conversations",
+  "@savedConversationsTitle": {
+    "description": "Settings section about conversations kept whole on this device."
+  },
+  "savedConversationsHelp": "Whole conversations on this device, readable without a connection. Files and pictures are not saved.",
+  "savedConversationsUsage": "{bytes} · {count, plural, one {1 conversation} other {{count} conversations}}",
+  "@savedConversationsUsage": {
+    "placeholders": {
+      "bytes": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "savedConversationsWhen": "Save",
+  "@savedConversationsWhen": {
+    "description": "Label of a choice: which conversations are saved, and when."
+  },
+  "savedConversationsCharging": "While charging",
+  "savedConversationsWifi": "On Wi-Fi",
+  "savedConversationsOpened": "Only what I open",
+  "savedConversationsWhenHelp": "Open tabs, pinned sessions and the last 7 days, only on Wi-Fi. Mobile data is never used.",
+  "savedConversationsNothing": "Nothing",
+  "savedConversationsRoom": "Room",
+  "@savedConversationsRoom": {
+    "description": "Label of a choice: how much space saved conversations may take."
+  },
+  "savedConversationsRoomHelp": "When it is full, the conversations opened longest ago are removed.",
+  "savedConversationsClear": "Clear saved conversations",
+  "savedConversationsCleared": "Saved conversations were cleared"
 }

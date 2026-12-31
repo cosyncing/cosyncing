@@ -5,3 +5,6 @@ Future<void> prepareClientStorage() async {}
 
 /// The database's native location; null keeps drift's default.
 DriftNativeOptions? clientDatabaseOptions() => null;
+
+/// Browsers save no whole conversations.
+DriftNativeOptions? conversationDatabaseOptions() => null;

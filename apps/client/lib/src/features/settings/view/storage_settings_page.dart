@@ -8,9 +8,11 @@ import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profi
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/view/add_server_sheet.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_archive.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_cache.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_notification_hooks.dart';
 import 'package:cosyncing_client/src/features/settings/view/device_storage_review_page.dart';
+import 'package:cosyncing_client/src/features/settings/view/saved_conversations_settings.dart';
 import 'package:cosyncing_client/src/features/settings/view/server_storage_panel.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
 import 'package:cosyncing_client/src/features/storage/data/device_storage_providers.dart';
@@ -339,6 +341,15 @@ class _StorageSettingsPageState extends ConsumerState<StorageSettingsPage> {
                 child: Text(l10n.storageFailed),
               ),
             const SizedBox(height: 16),
+            if (ref.watch(conversationArchiveProvider) != null) ...[
+              SavedConversationsSettings(
+                usage: snapshot?.categories
+                    .where((category) => category.id == 'conversations')
+                    .firstOrNull,
+                onCleared: _refresh,
+              ),
+              const SizedBox(height: 16),
+            ],
             SettingsSection(
               title: l10n.storageCacheTitle,
               child: Column(

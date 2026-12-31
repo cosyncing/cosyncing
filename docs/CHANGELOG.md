@@ -48,6 +48,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   first, then the folders of the server's computer, one after the other. The field
   shows the whole path and says when a folder does not exist. With a keyboard, Tab
   completes a name.
+- The phone app keeps whole conversations on the device, so they can be read to the
+  beginning without a connection, also those you never opened there: open tabs,
+  pinned sessions and those of the last seven days. It fetches them on Wi-Fi while
+  the phone charges, and never over mobile data. Settings → Storage chooses when, how
+  much room they may take, and clears them. Files and pictures are not kept.
 - Usage overview in the phone and browser apps can add up all your servers, with
   agents, models, projects, days and share cards for every period. It names servers
   that gave no report. Two that read the same usage, such as Windows and its WSL,

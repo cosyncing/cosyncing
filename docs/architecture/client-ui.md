@@ -172,6 +172,38 @@ for any row the reader can see.
 A settled request is a row that says how it ended, and opens to its card. A
 delivered file opens from its row, with Download beside it.
 
+## Saved conversations
+
+The app's database holds the last messages of a conversation, which opening it
+shows first. On phones whole conversations are in a second database,
+`cosyncing_conversations`, in the platform's cache folder: they can be read
+again from the server, so they stay out of device backups and the system may
+remove them. A change of their shape starts that database anew. Browsers have
+no such database. Most would hold all of it in memory, and the app does not
+load there without its server.
+
+`ConversationSavingHost` saves one conversation at a time while the app is in
+front: the one on screen, then open tabs, pinned sessions and those of the last
+seven days. Subagents and one-off runs are left out unless they are open or
+pinned. It opens a read-only connection and rests between pages for as long as
+the last one took. It needs Wi-Fi or a cable, and for all but the conversation
+on screen also power, unless the setting says otherwise.
+
+A saved page is kept under the server's positions at both of its ends (see
+[history paging](history-paging.md)). A position is bound to the content before
+it, so the saved pages stay right while messages are added, and a rewritten
+history refuses the position: the conversation is then read again. New messages
+are asked for from the newer end, older ones from the older end, so an
+interrupted save goes on where it stopped. The newest page is read again while
+it is short or a tool in it was still running. Tool results over 256 KiB are
+shortened. The server needs contract revision 28.
+
+With a connection, older messages come from the server. Without one they come
+from the saved pages, also when the list on screen begins in the middle of one.
+Pages belong to one server at one address. They go with the server, with
+**Clear all local session cache**, or, when the room is full, with the
+conversations opened longest ago.
+
 ## Interactive HTML previews
 
 Complete self-contained HTML opens in Rendered by default; remembered Source
