@@ -258,11 +258,13 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   const [space, reserve] = useState(0);
   const id = useId();
   const bar = useRef<Bar>(null);
+  const seen = useRef<{ replay?: string; low: number; high: number; rows: number; px: number }>(undefined);
   const [destination, aim] = useState<{ position: number; fraction: number }>();
   // Set while a step to an earlier message still reads older history. It
   // holds where to go on.
   const looking = useRef<{ replay?: string; at?: number }>(undefined);
   const [landing, land] = useState<Place>();
+  const landed = useRef<Place>(undefined);
   const display = useCallback((rows: Row[]) => displayRows(rows, mode, jump?.key), [mode, jump?.key]);
   const lastJump = useRef<{ key: string }>(undefined);
   const { rows, indices, positions, starts, start, stop: limit, from, to, atStart, atEnd, load, sizes, estimate } =
@@ -326,14 +328,29 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
     const a = starts[item.index]!, b = starts[item.index + 1]!;
     return a + (b - a) * Math.max(0, Math.min(1, (y - item.start) / (item.size || 1)));
   }
-  function nearbyPages(el: HTMLElement, motion?: 'older' | 'newer' | 'jump') {
+  // What a stored row takes on the page, from all that was read so far. Folded steps take next to nothing.
+  function usual(size: number) {
+    const replay = state.disk?.replay;
+    const known = seen.current && seen.current.replay === replay ? seen.current : { replay, low: from, high: from, rows: 0, px: 0 };
+    const fresh = from > known.high || to < known.low ? to - from : Math.max(0, known.low - from) + Math.max(0, to - known.high);
+    if (fresh) {
+      known.low = Math.min(known.low, from);
+      known.high = Math.max(known.high, to);
+      known.rows += fresh;
+      known.px += size * fresh / (to - from);
+    }
+    seen.current = known;
+    return known.rows ? known.px / known.rows : 0;
+  }
+  function nearbyPages(el: HTMLElement, motion?: 'older' | 'newer' | 'jump', moved?: number) {
     const height = el.clientHeight;
     if (!height) return;
     const top = el.scrollTop, bottom = top + height;
     const size = list.getTotalSize();
-    bar.current?.update({ start, stop: limit, top: position(top), bottom: position(bottom),
-      share: height / size * (to - from) / (limit - start || 1),
-      fits: atStart && atEnd && el.scrollHeight <= height }, motion);
+    const row = usual(size - space);
+    bar.current?.update({ start, stop: limit, top: position(top), bottom: position(bottom), height, row,
+      above: (from - start) * row + Math.max(0, top + shift), below: (limit - to) * row + Math.max(0, el.scrollHeight - space - bottom),
+      fits: atStart && atEnd && el.scrollHeight <= height }, motion, moved);
     const margin = Math.max(3000, 3 * height) + 1600;
     const older = !atStart && top <= margin;
     const newer = !atEnd && size - bottom <= margin;
@@ -477,6 +494,7 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   }
   function move(way: 'older' | 'newer' | 'start') {
     const el = container.current!;
+    const moved = Math.abs(el.scrollTop - lastTop.current);
     direction.current = way;
     looking.current = undefined;
     seek(way === 'start' ? 'start' : undefined);
@@ -494,7 +512,7 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
       return;
     }
     remember(el);
-    nearbyPages(el, way);
+    nearbyPages(el, way, moved);
     loadMore();
   }
   useLayoutEffect(() => {
@@ -588,7 +606,8 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
         scroll(list.measurementsCache[index]!.start - shift + (step?.offsetTop ?? 0) + place.top);
         place.position = positions.get(place.key);
         remember(el, true);
-        nearbyPages(el);
+        nearbyPages(el, landing === landed.current ? undefined : 'jump');
+        landed.current = landing;
         return;
       }
     }

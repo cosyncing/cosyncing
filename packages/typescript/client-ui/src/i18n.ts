@@ -260,7 +260,6 @@ const extra: Record<string, [string, string, string, string]> = {
   "Today": ["今天", "今日", "오늘", "Hoy"],
   "Yesterday": ["昨天", "昨日", "어제", "Ayer"],
   "Last 3 days": ["最近 3 天", "過去3日間", "지난 3일", "Últimos 3 días"],
-  "Last 30 days": ["最近 30 天", "過去30日間", "지난 30일", "Últimos 30 días"],
   "Choose dates": ["选择日期", "日付を選択", "날짜 선택", "Elegir fechas"],
   "Last active": ["最近活动", "最終アクティビティ", "최근 활동", "Última actividad"],
   "From": ["从", "開始", "시작", "Desde"],

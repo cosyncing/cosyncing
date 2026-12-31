@@ -1,9 +1,10 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { t } from './i18n';
 
-type View = { start: number; stop: number; top: number; bottom: number; share: number; fits: boolean };
+// Places count stored rows and distances are pixels, estimated by the usual height of a row where nothing is loaded.
+type View = { start: number; stop: number; top: number; bottom: number; above: number; below: number; height: number; row: number; fits: boolean };
 type Motion = 'older' | 'newer' | 'jump';
-export type Bar = { update(view: View, motion?: Motion): void };
+export type Bar = { update(view: View, motion?: Motion, moved?: number): void };
 
 export function HistoryBar({ id, bar, go }: {
   id: string; bar: Ref<Bar>; go: (position: number, fraction: number) => void;
@@ -11,7 +12,7 @@ export function HistoryBar({ id, bar, go }: {
   const track = useRef<HTMLDivElement>(null);
   const thumb = useRef<HTMLElement>(null);
   const state = useRef<{ view?: View; start: number; stop: number; fraction: number; length: number;
-    grip?: number; timer?: ReturnType<typeof setTimeout> }>({ start: 0, stop: 0, fraction: 1, length: 0 }).current;
+    grip?: number; held?: { fraction: number; position: number }; timer?: ReturnType<typeof setTimeout> }>({ start: 0, stop: 0, fraction: 1, length: 0 }).current;
 
   function draw(fraction: number) {
     state.fraction = fraction;
@@ -22,27 +23,33 @@ export function HistoryBar({ id, bar, go }: {
     thumb.current!.style.height = state.length + 'px';
     thumb.current!.style.transform = 'translateY(' + fraction * (el.clientHeight - state.length) + 'px)';
   }
-  function update(view: View, motion?: Motion) {
+  function update(view: View, motion?: Motion, moved = 0) {
     state.view = view;
     if (state.grip !== undefined) return;
     if (motion === 'older' || motion === 'newer') defer();
     const el = track.current!;
     el.hidden = view.fits;
     if (view.fits) { state.length = 0; return; }
+    const { above, below } = view;
+    const place = above + below ? above / (above + below) : state.fraction;
     const idle = !state.timer || !state.length;
-    const changed = idle && (view.start !== state.start || view.stop !== state.stop);
+    let fraction = state.length && motion !== 'jump' ? state.fraction : place;
+    // The thumb covers the part of its way that the reader covers of theirs.
+    // A better estimate of the rest then changes its speed a little, never its place.
+    if (motion === 'older') fraction = above < 1 ? 0 : fraction * above / (above + moved);
+    if (motion === 'newer') fraction = below < 1 ? 1 : 1 - (1 - fraction) * below / (below + moved);
     if (idle) {
+      const older = state.start - view.start, newer = view.stop - state.stop;
+      if (older < 0 || newer < 0 || fraction === 0 && above >= 1 || fraction === 1 && below >= 1) fraction = place;
+      else if (state.length && motion !== 'jump') {
+        // Messages that came in at an end make the way there longer.
+        const part = (rows: number) => 1 - Math.min(1, rows * view.row / (above + below || 1));
+        fraction = 1 - (1 - fraction * part(newer)) * part(older);
+      }
       state.start = view.start;
       state.stop = view.stop;
-      const length = Math.min(el.clientHeight - 1, Math.max(28, el.clientHeight * view.share));
-      if (Math.abs(length - state.length) > state.length / 4 || state.length >= el.clientHeight) state.length = length;
-    }
-    let fraction = state.fraction;
-    if (motion || changed) {
-      const above = Math.max(0, view.top - state.start);
-      const below = Math.max(0, state.stop - view.bottom);
-      const next = above + below ? above / (above + below) : fraction;
-      fraction = motion === 'older' ? Math.min(fraction, next) : motion === 'newer' ? Math.max(fraction, next) : next;
+      const length = Math.min(el.clientHeight - 1, Math.max(28, el.clientHeight * view.height / (above + below + view.height)));
+      if (Math.abs(length - state.length) > state.length / 3 || state.length >= el.clientHeight) state.length = length;
     }
     draw(fraction);
   }
@@ -57,7 +64,10 @@ export function HistoryBar({ id, bar, go }: {
     const rect = track.current!.getBoundingClientRect();
     const fraction = Math.max(0, Math.min(1, (y - rect.top - state.grip!) / (rect.height - state.length)));
     draw(fraction);
-    go(state.start + fraction * (state.stop - state.start), fraction);
+    // From where it was taken, the thumb has all older messages above and all newer ones below.
+    const { fraction: held, position } = state.held!;
+    go(fraction <= held ? state.start + (position - state.start) * (held && fraction / held) :
+      position + (state.stop - position) * (fraction - held) / (1 - held), fraction);
   }
   function release() {
     if (state.grip === undefined) return;
@@ -84,6 +94,10 @@ export function HistoryBar({ id, bar, go }: {
         const rect = thumb.current!.getBoundingClientRect();
         const grabbed = e.clientY >= rect.top && e.clientY <= rect.bottom;
         state.grip = grabbed ? e.clientY - rect.top : rect.height / 2;
+        const { start, stop, top, bottom } = state.view!;
+        state.start = start;
+        state.stop = stop;
+        state.held = { fraction: state.fraction, position: (1 - state.fraction) * top + state.fraction * bottom };
         if (!grabbed) point(e.clientY);
       }} onPointerMove={e => {
         if (state.grip !== undefined && e.currentTarget.hasPointerCapture(e.pointerId)) point(e.clientY);

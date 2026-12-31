@@ -202,11 +202,12 @@ async function reviewQueue(broker: Broker, folded = false) {
   const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'queue', { title: 'Review queue',
     history: [...Array.from({ length: folded ? 200 : 1000 }, (_, i) => [
       { t: 'user', key: 'previous-' + i, text: 'Review item ' + i + ' in the release queue. '.repeat(8) },
-      ...(!folded ? [] : ['a', 'b'].flatMap(label => {
-        const callId = label + i;
+      // Some rounds fold many steps into one line. The scroll bar must not leap over those.
+      ...(!folded ? [] : Array.from({ length: i % 20 ? 2 : 60 }, (_, step) => {
+        const callId = i + '-' + step;
         return [{ t: 'tool-call', callId, name: 'read', args: { path: callId } },
           { t: 'tool-result', callId, name: 'read', result: 'Checked' }];
-      })),
+      }).flat()),
     ]).flat(), { t: 'user', key: 'first', text: 'Inspect the queue' }] });
   await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
   return pi;
@@ -505,8 +506,13 @@ test('All servers and the sidebar respect background and IDE settings without hi
         await first.locator('.roster .child').getByRole('img', { name: 'Needs input' }).waitFor();
         // OpenCode answers a subagent's question in its parent session.
         await parent.getByRole('img', { name: 'Needs input' }).waitFor();
+        // The list shows who is at work until it is closed or opened by hand.
+        const waiting = first.locator('.roster .child').filter({ hasText: 'Review decision' });
+        await parent.getByRole('button', { name: 'Hide 2 linked sessions' }).click();
+        await waiting.waitFor({ state: 'hidden' });
         await parent.getByRole('button', { name: 'Show 2 linked sessions' }).click();
         await child.waitFor();
+        await waiting.waitFor();
         await parent.getByRole('button', { name: 'Hide 2 linked sessions' }).click();
         await child.waitFor({ state: 'hidden' });
         await first.keyboard.press('Control+p');
@@ -522,11 +528,17 @@ test('All servers and the sidebar respect background and IDE settings without hi
         await parent.getByRole('img', { name: 'Working' }).waitFor();
         const order = await sidebar.allTextContents();
         expect(order.indexOf('Review child')).toBeGreaterThan(order.indexOf('Review parent'));
+        await parent.hover();
+        await parent.getByTitle('Pin', { exact: true }).click();
+        await first.locator('.roster .top').filter({ hasText: 'Review parent' }).waitFor();
         await parent.getByRole('button', { name: 'Hide 2 linked sessions' }).click();
-        await child.getByRole('img', { name: 'Working' }).waitFor();
+        await child.waitFor({ state: 'hidden' });
+        await parent.getByRole('img', { name: 'Working' }).waitFor();
+        await parent.hover();
+        await parent.getByTitle('Unpin', { exact: true }).click();
+        await first.locator('.roster .top').waitFor({ state: 'detached' });
         serve.setBusy('ses_idle', false);
         await parent.getByRole('img', { name: 'Working' }).waitFor({ state: 'hidden', timeout: 2000 });
-        await child.waitFor({ state: 'hidden' });
         await parent.getByText('Review parent').click();
         await parent.getByRole('button', { name: 'Show 2 linked sessions' }).click();
         await child.click({ button: 'right' });
@@ -931,7 +943,7 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       // A pane this narrow shows the status without its words.
       await panes.first().locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       // Leave the conversation at the end while earlier messages arrive.
-      await page.waitForFunction(() => Number(document.querySelector('.history-bar')?.getAttribute('aria-valuemax')) >= 1001);
+      await page.waitForFunction(() => Number(document.querySelector('.history-bar')?.getAttribute('aria-valuemax')) >= 2161);
       const transcript = panes.first().locator('.transcript');
       await transcript.getByText('Inspect the queue', { exact: true }).waitFor();
       await transcript.locator('.tool-group').first().waitFor();
@@ -939,7 +951,8 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       const sample = await transcript.evaluateHandle(el => {
         const thumb = el.parentElement!.querySelector('.bar-thumb')!;
         let y = thumb.getBoundingClientRect().top;
-        let empty = 0, backwards = 0, frames = 0;
+        const lengths = new Set<number>();
+        let empty = 0, backwards = 0, frames = 0, leap = 0;
         function frame() {
           const view = el.getBoundingClientRect();
           const middle = view.top + view.height / 2;
@@ -947,8 +960,10 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
             const rect = item.getBoundingClientRect();
             return rect.top <= middle && rect.bottom >= middle;
           })) empty++;
-          const next = thumb.getBoundingClientRect().top;
+          const { top: next, height } = thumb.getBoundingClientRect();
           if (next > y) backwards++;
+          leap = Math.max(leap, (y - next) / view.height);
+          lengths.add(Math.round(height));
           y = next;
           frames++;
           pending = requestAnimationFrame(frame);
@@ -957,7 +972,7 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
         return () => {
           const done = !!el.querySelector('.start') && el.scrollTop === 0;
           if (done) cancelAnimationFrame(pending);
-          return { done, frames, empty, backwards };
+          return { done, frames, empty, backwards, leap, lengths: lengths.size };
         };
       });
       for (let i = 0; ; i++) {
@@ -968,6 +983,8 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
         expect(result.frames).toBeGreaterThan(10);
         expect(result.empty).toBe(0);
         expect(result.backwards).toBe(0);
+        expect(result.leap).toBeLessThan(.08);
+        expect(result.lengths).toBe(1);
         break;
       }
       await transcript.getByText(/^Review item 0 /).waitFor();
