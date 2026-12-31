@@ -1158,6 +1158,17 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 .form label {font-size:.92rem;color:var(--muted)}
 .form input:not([type=checkbox],[type=range]),.form select,.form textarea,.decision input:not([type=checkbox],[type=radio]) {display:block;width:100%;margin-top:4px;border:1px solid var(--border);border-radius:6px;padding:8px 10px;background:var(--bg);color:var(--ink)}
 .form input:read-only {color:var(--muted)}
+.folder-field>small {display:flex;min-width:0;min-height:1.5em;margin-top:4px;font-size:.86rem;color:var(--faint)}
+.folder-field>small[data-missing] {color:var(--amber)}
+.folder-field input {anchor-name:--folder}
+.folder-list {position:absolute;position-anchor:--folder;inset:auto;margin:5px 0;top:anchor(bottom);left:anchor(left);width:anchor-size(width);position-try-fallbacks:flip-block;
+  max-height:min(300px,40dvh);overflow:auto;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
+.folder-list [role=option] {display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;border-radius:6px;cursor:default}
+.folder-list [role=option]>.truncate {flex:0 1 auto}
+.folder-list [role=option] small {display:flex;flex:1 1 0;min-width:0;justify-content:flex-end;color:var(--faint)}
+.folder-list [role=option]:hover {background:var(--hover)}
+.folder-list [aria-selected=true] {background:var(--active)}
+.folder-list svg {flex:none;width:15px;height:15px;color:var(--muted)}
 .form .primary {justify-self:start}
 .routes {overflow-wrap:anywhere}
 .routes .form {padding-top:8px}

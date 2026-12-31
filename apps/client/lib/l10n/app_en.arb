@@ -2301,6 +2301,18 @@
   "newSessionNoAgents": "No registered agent can create sessions.",
   "newSessionDirectoryLabel": "Directory",
   "newSessionDirectoryHint": "Leave empty for home, or enter a path relative to home",
+  "newSessionFolderUp": "One folder up",
+  "@newSessionFolderUp": {
+    "description": "First row of the folder list of a new session. Goes to the folder above."
+  },
+  "newSessionFolderMissing": "This folder does not exist on the server.",
+  "@newSessionFolderMissing": {
+    "description": "Below the directory field of a new session when the server has no such folder."
+  },
+  "newSessionFolderMore": "There are more folders here. Type the whole name.",
+  "@newSessionFolderMore": {
+    "description": "Last row of the folder list of a new session when the server listed only a part."
+  },
   "newSessionSessionTitleLabel": "Title",
   "optional": "Optional",
   "newSessionStartLabel": "Start",

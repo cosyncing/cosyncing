@@ -14,6 +14,7 @@ import 'package:cosyncing_client/src/features/schedules/platform/device_time_zon
 import 'package:cosyncing_client/src/features/schedules/view/schedule_date_time_field.dart';
 import 'package:cosyncing_client/src/features/sessions/list/new_session_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/new_session_launch_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/list/project_folder_field.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_model_preference_store.dart';
@@ -1008,14 +1009,12 @@ class _NewSessionSheetState extends ConsumerState<_NewSessionSheet> {
               ),
             ],
             const SizedBox(height: 12),
-            TextField(
-              key: const Key('new-session-directory'),
+            ProjectFolderField(
+              fieldKey: const Key('new-session-directory'),
               controller: _directoryController,
               enabled: !busy,
-              decoration: InputDecoration(
-                labelText: l10n.newSessionDirectoryLabel,
-                hintText: l10n.newSessionDirectoryHint,
-              ),
+              label: l10n.newSessionDirectoryLabel,
+              hint: l10n.newSessionDirectoryHint,
             ),
             const SizedBox(height: 12),
             TextField(

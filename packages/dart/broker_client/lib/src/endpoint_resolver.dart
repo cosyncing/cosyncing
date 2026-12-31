@@ -239,6 +239,10 @@ class EndpointResolver {
   /// Ordered projects and sessions shared by the server.
   String get pinsEndpoint => '$baseUrl/api/pins';
 
+  /// The folders in a folder of the broker's computer.
+  String foldersEndpoint(String path) =>
+      '$baseUrl/api/folders?path=${Uri.encodeQueryComponent(path)}';
+
   /// Broker-owned session visibility endpoint.
   String sessionVisibilityEndpoint(String tool, String id) =>
       '$sessionsEndpoint/${Uri.encodeComponent(tool)}/${Uri.encodeComponent(id)}/visibility';

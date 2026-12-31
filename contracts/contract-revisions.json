@@ -227,6 +227,13 @@
       "minimumClientRevision": 17,
       "clientMinimumBrokerRevision": 16,
       "change": "Add ordered session and project pins with revision-checked replacement. Clients use device storage when the broker does not advertise pins."
+    },
+    {
+      "revision": 37,
+      "surfaceHash": "fnv1a32:82712d99",
+      "minimumClientRevision": 17,
+      "clientMinimumBrokerRevision": 16,
+      "change": "Add the folders of a folder on the broker's computer, for choosing where a session starts. Without it, clients offer only the projects they know."
     }
   ]
 }

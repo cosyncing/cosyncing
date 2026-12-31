@@ -11,9 +11,10 @@
  */
 import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { readdir, readlink, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
-import type { FsDirEntry, FsDirectoryResult, FsNodeInfo, FsReadResult, FsRejectCode } from '@cosyncing/protocol';
+import type { FolderListing, FsDirEntry, FsDirectoryResult, FsNodeInfo, FsReadResult, FsRejectCode } from '@cosyncing/protocol';
 
 export const DEFAULT_FS_READ_CAP_BYTES = 1024 * 1024;
 
@@ -310,6 +311,41 @@ export function readSessionStat(cwd: string, rawPath: string | null | undefined,
   const info = nodeInfo(abs, rel);
   if (refusal && info.isDirectory) throw refusal;
   return info;
+}
+
+/** More names than anybody reads. The answer says when a folder has more. */
+const FOLDER_LIMIT = 2000;
+
+/**
+ * The folders in a folder, for choosing where a session starts. The caller has already resolved
+ * what was typed into `abs`. Files are never named.
+ */
+export async function listFolders(abs: string, stateHome: string): Promise<FolderListing> {
+  const foreign = (path: string) => process.platform === 'win32' && namesForeignShare(homedir(), path);
+  if (foreign(abs)) throw new FsBrowseError('PATH_ESCAPE', 'folders on other computers are not listed');
+  if (belongsToBroker(realPath(abs) ?? abs, { stateHome })) throw new FsBrowseError('PATH_ESCAPE', 'the folder of the broker itself is not listed');
+  const parent = dirname(abs);
+  const answer = { path: abs, ...(parent !== abs && { parent }) };
+  let entries;
+  try {
+    entries = await readdir(abs, { withFileTypes: true });
+  } catch (error) {
+    // A folder this account may not read is still one a session can start in.
+    const { code } = error as NodeJS.ErrnoException;
+    return { ...answer, exists: code === 'EACCES' || code === 'EPERM', folders: [] };
+  }
+  const leadsToFolder = async (name: string) => {
+    const link = join(abs, name);
+    try {
+      return !foreign(await readlink(link)) && (await stat(link)).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const names = await Promise.all(entries.map(async entry =>
+    entry.isDirectory() || entry.isSymbolicLink() && await leadsToFolder(entry.name) ? entry.name : undefined));
+  const folders = names.filter(name => name !== undefined).sort((a, b) => a.localeCompare(b));
+  return { ...answer, exists: true, folders: folders.slice(0, FOLDER_LIMIT), ...(folders.length > FOLDER_LIMIT && { truncated: true }) };
 }
 
 export function readSessionDirectory(cwd: string, rawPath: string | null | undefined): FsDirectoryResult {

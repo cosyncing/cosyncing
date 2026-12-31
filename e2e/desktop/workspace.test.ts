@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { Database } from 'bun:sqlite';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -1390,6 +1390,35 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await dialog.locator('select[name=tool]').waitFor();
       expect(await dialog.getByLabel('Project directory').inputValue()).toBe(pi.cwd);
       await capture('new-session');
+      // The list opens with the first key and leads through the folders. Tab
+      // completes a name, Enter takes the marked row, Escape closes only the list.
+      const field = dialog.getByRole('combobox', { name: 'Project directory' });
+      const choices = dialog.locator('.folder-list').getByRole('option');
+      const rows = () => choices.locator('.truncate:first-of-type').allInnerTexts();
+      const above = dirname(pi.cwd) + sep;
+      await field.fill(above);
+      await choices.getByText('design', { exact: true }).waitFor();
+      expect(await rows()).toEqual(['One folder up', 'atlas', 'design', 'web']);
+      await capture('new-session-folders');
+      await field.pressSequentially('de');
+      await field.press('Tab');
+      await dialog.getByText('One folder up').waitFor();
+      expect(await field.inputValue()).toBe(above + 'design' + sep);
+      await field.press('ArrowDown');
+      await field.press('Enter');
+      expect(await field.inputValue()).toBe(above);
+      await field.fill(above + 'nowhere');
+      await dialog.getByText('This folder does not exist on the server.').waitFor();
+      // Without a path the projects come first.
+      await field.fill('');
+      await field.press('ArrowDown');
+      expect(await choices.first().getAttribute('aria-selected')).toBe('true');
+      await capture('new-session-projects');
+      await choices.filter({ hasText: pi.cwd }).click();
+      expect(await field.inputValue()).toBe(pi.cwd);
+      await field.press('ArrowDown');
+      await field.press('Escape');
+      expect([await choices.count(), await dialog.isVisible()]).toEqual([0, true]);
       await close();
       // Work in the background has a line of its own above the message box. It
       // is never a row that scrolls away with the messages.

@@ -37,6 +37,13 @@ These flags grant the feature to authenticated HTTP clients with the required
 file role; they do not make proxy source addresses trusted. Enable only the
 features the deployment needs.
 
+### Names of folders
+
+`GET /api/folders` names the folders, never the files, of any folder the broker's
+account can list. It needs the role that starts sessions, not workspace browsing:
+such a device can start an agent in every folder anyway. The broker's own state
+folder and network paths on Windows are refused.
+
 ### Files outside the workspace
 
 With workspace browsing on, a client can also open a single file outside the

@@ -300,6 +300,11 @@ A session or project name that does not fit scrolls to its end while the mouse
 is over it, or when it is touched and held. The choices of a question wrap
 instead, because touching one selects it.
 
+The directory of a new session is chosen from a list below its field: the pinned
+projects and those of the listed sessions first, then the folders of the server's
+computer from `GET /api/folders`. The apps ask once for each folder and narrow the
+names themselves. An older server has no such route, so only the projects appear.
+
 Projects start collapsed. A project's folder shows a question mark while any
 session in it needs input, the working dot while it is collapsed and one works,
 and otherwise the dot for finished work to review, so the signal survives

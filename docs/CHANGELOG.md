@@ -44,6 +44,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   server's own folder with its keys stays closed. Devices with file access can then
   read what the server's account can read; `features.httpFilesOutsideWorkspace: false`
   in `~/.cosyncing/config.json` turns this off.
+- The directory of a new session is chosen from a list, in all apps: your projects
+  first, then the folders of the server's computer, one after the other. The field
+  shows the whole path and says when a folder does not exist. With a keyboard, Tab
+  completes a name.
 - Usage overview in the phone and browser apps can add up all your servers, with
   agents, models, projects, days and share cards for every period. It names servers
   that gave no report. Two that read the same usage, such as Windows and its WSL,

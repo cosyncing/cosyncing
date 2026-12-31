@@ -101,6 +101,7 @@ import { SharedDraftStore } from '../sessions/draft-store.ts';
 import {
   FsBrowseError,
   DEFAULT_FS_READ_CAP_BYTES,
+  listFolders,
   readSessionDirectory,
   readSessionFile,
   prepareSessionDownload,
@@ -7285,6 +7286,15 @@ server = Bun.serve<WsData>({
         } catch (err) {
           return uploadErrorResponse(err);
         }
+      }
+    }
+
+    if (path === '/api/folders' && req.method === 'GET') {
+      try {
+        return json(await listFolders(normalizeCreateDirectory(url.searchParams.get('path')), setupStateHome()));
+      } catch (error) {
+        if (error instanceof InvalidCreateDirectoryError) return json({ error: error.message, code: 'BAD_PARAM' }, 400);
+        return sessionBrowseErrorResponse(error);
       }
     }
 

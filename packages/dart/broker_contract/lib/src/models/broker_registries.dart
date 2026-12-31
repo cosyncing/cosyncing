@@ -56,6 +56,7 @@ const List<String> brokerRoutes = <String>[
   '/api/broker/updates/jobs/{id}/apply',
   '/api/broker/updates/jobs/{id}/cancel',
   '/api/broker/updates/plans',
+  '/api/folders',
   '/api/health',
   '/api/machines',
   '/api/machines/resolve',

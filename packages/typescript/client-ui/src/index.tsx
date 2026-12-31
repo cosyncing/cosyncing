@@ -1246,6 +1246,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       clear={clearHistory} go={(key, row, text, position) => open(key, { jump: { key: row, text, position } })}/>}
     {(pop === 'New' || pop === 'Schedule' || pop === 'Schedule new') && <Launch client={client} session={pop === 'Schedule new' ? undefined : session}
       directory={pop === 'New' ? directory : undefined}
+      projects={[...new Set([...pins.flatMap(p => p.kind === 'project' ? [p.path] : []), ...sessions.flatMap(s => s.cwd || [])])]}
       schedule={pop !== 'New'} close={() => modal(undefined)} created={(s, mode, draft) => {
         if (draft) save(id + ':draft:' + sessionKey(s), draft);
         setSessions(list => [s, ...list]); open(sessionKey(s), { options: mode === 'resume' ? { mode, reason: 'create' } : { mode } });

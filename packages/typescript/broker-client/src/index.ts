@@ -2,7 +2,7 @@ import {
   BROKER_CONTRACT_REVISION, CLIENT_MINIMUM_BROKER_CONTRACT_REVISION,
   BROKER_CONTRACT_SURFACE_HASH, PRODUCT_IDENTITY, BROKER_CLIENT_MESSAGE_KINDS,
   BROKER_WIRE_FRAME_KINDS, type AgentMessage, type SessionInfo, type AttentionEventsPage,
-  type ScheduleCreate, type ScheduleUpdate, type ScheduleListResponse, type ScheduleAction, type CreateSessionRequest,
+  type FolderListing, type ScheduleCreate, type ScheduleUpdate, type ScheduleListResponse, type ScheduleAction, type CreateSessionRequest,
   type SessionConnectionAuthority, type ModelOption, type ModeOption, type SessionOwnerRevision,
   type BrokerClientCompatibility, type ClientMessageKind, type AgentRuntimeUpdateStatus, type CodexRuntimeUpdatePolicy,
   type UpdateInventory, type UpdateCheckResponse, type UpdatePlan, type UpdatePlanRequest, type UpdateJob,
@@ -100,6 +100,7 @@ export type Operations = {
   visibility: [Ref & { hidden: boolean }, unknown];
   pins: [null, Pins];
   // A conflict answers with the list as it is now.
+  folders: [string, FolderListing];
   savePins: [{ baseRevision: number; items: Pin[] }, Pins & { conflict?: boolean }];
   files: [Ref & { path: string }, Directory];
   read: [Ref & { path: string }, BrowserFile];
@@ -369,6 +370,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       case 'prepareExport': return fetchBroker(pathOf(args) + '/export/preflight', 'POST', {});
       case 'exportTranscript': return fetchBroker(pathOf(args) + '/export', 'POST', { nonce: args.nonce });
       case 'visibility': return fetchBroker(pathOf(args) + '/visibility', 'PATCH', { hidden: args.hidden });
+      case 'folders': return fetchBroker('/api/folders?path=' + encodeURIComponent(args));
       case 'pins': return fetchBroker('/api/pins');
       case 'savePins': return fetchBroker('/api/pins', 'PUT', args);
       case 'files': return fetchBroker(pathOf(args) + '/fs?path=' + encodeURIComponent(args.path));

@@ -10,7 +10,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, parse, relative } from 'node:path';
 import { namesForeignShare } from '../../packages/typescript/broker/src/artifacts/fs-browse.ts';
 import { type Broker, type BrokerClient, startBroker } from '../harness/index.ts';
 import { type InstalledBroker, startInstalledBroker } from '../harness/installed.ts';
@@ -466,5 +466,35 @@ describe('with workspace browsing left at its default', () => {
       const denied = await owner.get(`/api/sessions/pi/${encodeURIComponent(pi.id)}${path}`);
       expect([path, denied.status, denied.body.code]).toEqual([path, 403, 'FS_REMOTE_DISABLED']);
     }
+  });
+
+  test('whoever may start sessions sees the folders to start one in, and no files', async () => {
+    const owner = broker.client();
+    const { home, root, cosyncingHome } = broker.paths;
+    const projects = join(home, 'projects');
+    for (const name of ['zebra', 'atlas', '.hidden']) mkdirSync(join(projects, name), { recursive: true });
+    writeFileSync(join(projects, 'plan.txt'), 'not a folder');
+    if (POSIX) {
+      symlinkSync(join(root, 'workspace'), join(projects, 'linked'));
+      symlinkSync(join(projects, 'plan.txt'), join(projects, 'linked-file'));
+      symlinkSync(join(root, 'gone'), join(projects, 'broken'));
+    }
+    const device = await pairDevice(owner);
+    const peer = owner.as({ kind: 'peer', peerToken: device.peerToken });
+    const folders = async (path?: string) => (await peer.get('/api/folders' + (path === undefined ? '' : `?${new URLSearchParams({ path })}`))).body;
+    const listed = ['.hidden', 'atlas', ...POSIX ? ['linked'] : [], 'zebra'];
+    // The same spellings as creating a session: whole, from the home folder, or with ~.
+    for (const path of [projects, 'projects', '~/projects/']) {
+      expect(await folders(path)).toEqual({ path: projects, parent: home, exists: true, folders: listed });
+    }
+    expect((await folders()).path).toBe(home);
+    expect((await folders()).folders).toContain('projects');
+    expect(await folders('projects/nowhere')).toEqual({ path: join(projects, 'nowhere'), parent: projects, exists: false, folders: [] });
+    expect(await folders('projects/plan.txt')).toMatchObject({ exists: false, folders: [] });
+    expect((await folders(cosyncingHome)).code).toBe('PATH_ESCAPE');
+    expect((await folders(join(cosyncingHome, 'secrets'))).code).toBe('PATH_ESCAPE');
+    if (POSIX) expect((await folders('C:\\projects')).code).toBe('BAD_PARAM');
+    const top = await folders(parse(home).root);
+    expect([top.exists, 'parent' in top]).toEqual([true, false]);
   });
 });

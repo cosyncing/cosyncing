@@ -1671,6 +1671,7 @@ export const BROKER_ROUTES = [
   '/api/broker/updates/jobs/{id}/apply',
   '/api/broker/updates/jobs/{id}/cancel',
   '/api/broker/updates/plans',
+  '/api/folders',
   '/api/health',
   '/api/machines',
   '/api/machines/resolve',
@@ -2245,7 +2246,8 @@ export interface ReplaceRosterPins {
  * and earlier clients are read-only under the one-revision overlap window. */
 /** Revision 35 adds owner storage and verified multi-address readiness. */
 /** Revision 36 adds ordered project and session pins behind features.pins. */
-export const BROKER_CONTRACT_REVISION = 36 as const;
+/** Revision 37 adds the folders of a folder on the broker's computer. */
+export const BROKER_CONTRACT_REVISION = 37 as const;
 // Revision 17 removes public artifact bearer capabilities. The client-first
 // release sequence must complete before this broker ships; older clients do not
 // authenticate artifact downloads and therefore must fail closed as read-only.
@@ -2509,6 +2511,19 @@ export interface FsDirectoryResult {
   path: string;
   stat: FsNodeInfo;
   entries: FsDirEntry[];
+}
+
+/** The folders in a folder of the broker's computer, for choosing where a session starts. */
+export interface FolderListing {
+  /** What the requested path means there, whole and in the host's own spelling. */
+  path: string;
+  /** Absent for the topmost folder. */
+  parent?: string;
+  exists: boolean;
+  /** Names, sorted. Links to folders are included, files are not. */
+  folders: string[];
+  /** The folder has more than are listed. */
+  truncated?: true;
 }
 
 /** Result of a bounded workspace filename/path-suffix search. */

@@ -10,6 +10,7 @@ import 'package:cosyncing_client/src/features/connection/provider/connection_pro
 import 'package:cosyncing_client/src/features/schedules/controller/schedule_controller.dart';
 import 'package:cosyncing_client/src/features/schedules/platform/device_time_zone.dart';
 import 'package:cosyncing_client/src/features/schedules/view/schedule_date_time_field.dart';
+import 'package:cosyncing_client/src/features/sessions/list/project_folder_field.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_participants.dart';
 import 'package:flutter/material.dart';
@@ -612,13 +613,11 @@ class _ScheduleEditorState extends ConsumerState<_ScheduleEditor> {
                 ),
               ),
               const SizedBox(height: 12),
-              TextField(
-                key: const Key('schedule-editor-directory'),
+              ProjectFolderField(
+                fieldKey: const Key('schedule-editor-directory'),
                 controller: _directoryController,
                 enabled: !_submitting,
-                decoration: InputDecoration(
-                  labelText: l10n.scheduleDirectoryLabel,
-                ),
+                label: l10n.scheduleDirectoryLabel,
               ),
               const SizedBox(height: 12),
               AdaptivePickerFormField<_ScheduleTiming>(

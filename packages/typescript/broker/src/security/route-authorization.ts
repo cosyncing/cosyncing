@@ -95,6 +95,8 @@ export const BROKER_ROUTE_POLICIES: readonly RoutePolicyEntry<BrokerRoute>[] = [
   { route: '/api/health', methods: ['GET', 'HEAD'], policy: PUBLIC },
   { route: '/api/machines', methods: ['GET'], policy: OBSERVE },
   { route: '/api/machines/resolve', methods: ['GET'], policy: OBSERVE },
+  // Whoever may start an agent in any folder may also see which folders there are.
+  { route: '/api/folders', methods: ['GET'], policy: DRIVE },
   { route: '/api/pins', methods: ['GET', 'PUT'], policy: DRIVE },
   { route: '/api/projects/rename', methods: ['PATCH', 'POST'], policy: DRIVE },
   { route: '/api/push/wake', methods: ['POST'], policy: OWNER_ONLY },

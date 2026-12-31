@@ -479,3 +479,43 @@ class FsSearchResult {
   /// The search reached a work or result limit.
   final bool truncated;
 }
+
+/// The folders in a folder of the broker's computer, for choosing where a
+/// session starts.
+///
+/// Mirrors the broker's exported `FolderListing` interface
+/// (`packages/typescript/protocol/src/index.ts`).
+class FolderListing {
+  /// Creates a [FolderListing].
+  const FolderListing({
+    required this.path,
+    required this.exists,
+    required this.folders,
+    this.parent,
+    this.truncated = false,
+  });
+
+  /// Creates a [FolderListing] from a JSON map.
+  factory FolderListing.fromJson(Map<String, dynamic> json) => FolderListing(
+    path: json['path'] as String,
+    parent: json['parent'] as String?,
+    exists: json['exists'] as bool,
+    folders: (json['folders'] as List<dynamic>).cast<String>(),
+    truncated: json['truncated'] == true,
+  );
+
+  /// What the requested path means there, in the host's own spelling.
+  final String path;
+
+  /// Null for the topmost folder.
+  final String? parent;
+
+  /// Whether [path] is a folder.
+  final bool exists;
+
+  /// Names, sorted.
+  final List<String> folders;
+
+  /// The folder has more than are listed.
+  final bool truncated;
+}

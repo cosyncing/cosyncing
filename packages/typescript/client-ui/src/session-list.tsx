@@ -65,7 +65,7 @@ type Item = { key: string; section: 'pinned' | 'projects' } | { key: string; not
 const itemKey = (item: Item) => item.key;
 const nothing = new Map<string, boolean>();
 const none: string[] = [];
-const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 export type Visibility = { hidden: boolean; background: boolean; ide: boolean };
 export function sessionVisible(s: SessionInfo, { hidden, background, ide }: Visibility) {
