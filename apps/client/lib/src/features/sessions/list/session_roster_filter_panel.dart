@@ -135,7 +135,7 @@ class _RosterFilterPanelState extends State<_RosterFilterPanel> {
         ),
         if (day != null)
           _RosterBarButton(
-            tooltip: '${l10n.sessionRosterDateAny} · $label',
+            tooltip: l10n.clear,
             onPressed: () => set(null),
             child: StrokeIcon(
               StrokeGlyph.close,
@@ -202,7 +202,7 @@ class _RosterFilterPanelState extends State<_RosterFilterPanel> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      '${countOf(value)}',
+                      countOf(value).toString(),
                       style: style.copyWith(color: tokens.textTertiary),
                     ),
                   ],

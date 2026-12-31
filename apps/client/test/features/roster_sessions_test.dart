@@ -1152,7 +1152,13 @@ void main() {
           find.byKey(const Key('session-ready-/codex/calm')),
           findsNothing,
         );
-        expect(find.byTooltip(en.sessionRosterReadyToReview), findsOneWidget);
+        expect(
+          find.descendant(
+            of: app.row('busy'),
+            matching: find.byTooltip(en.sessionRosterReadyToReview),
+          ),
+          findsOneWidget,
+        );
 
         await app.openFromRoster('busy');
         await app.pumpUntil(
