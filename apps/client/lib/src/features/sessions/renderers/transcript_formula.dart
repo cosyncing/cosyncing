@@ -1,5 +1,48 @@
 part of 'message_renderer_registry.dart';
 
+/// Whether a browser has the fonts of formulas, or null while that is about to
+/// be known.
+final ValueNotifier<bool?> _formulaFonts = ValueNotifier(null);
+bool _formulaFontsAsked = false;
+
+/// Loads the fonts of formulas in a browser, with the first formula.
+///
+/// Elsewhere a font loads when it is used. A browser would load all of them at
+/// every start, so its build lists them apart (`build-web-cache.ts`).
+Future<void> _loadFormulaFonts() async {
+  if (_formulaFontsAsked) return;
+  _formulaFontsAsked = true;
+  // A slow server must not leave a gap where the formula stands.
+  final patience = Timer(
+    const Duration(seconds: 5),
+    () => _formulaFonts.value = false,
+  );
+  try {
+    // Not loadString: that one would remember a failure.
+    final list = await rootBundle.load('FormulaFonts.json');
+    final families = jsonDecode(utf8.decode(Uint8List.sublistView(list)));
+    await Future.wait([
+      for (final family in (families as List).cast<Map<String, dynamic>>())
+        (() {
+          final loader = FontLoader(family['family'] as String);
+          for (final font
+              in (family['fonts'] as List).cast<Map<String, dynamic>>()) {
+            loader.addFont(rootBundle.load(font['asset'] as String));
+          }
+          return loader.load();
+        })(),
+    ]);
+    _formulaFonts.value = true;
+  } on Object {
+    // Without a connection the next formula asks again. A development build
+    // has no such list and starts with the fonts.
+    _formulaFonts.value = !kReleaseMode;
+    _formulaFontsAsked = false;
+  } finally {
+    patience.cancel();
+  }
+}
+
 /// A formula, or its text as written when it cannot be read.
 class _Formula extends StatelessWidget {
   /// A formula on a line of its own, a little further in than the text.
@@ -35,20 +78,20 @@ class _Formula extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final asWritten = Text(written, style: style);
+    final source = Text(written, style: style);
+    // The scale of the text is already on what stands inside it.
+    final asWritten = inline
+        ? MediaQuery.withNoTextScaling(child: source)
+        : source;
     final formula = Math.tex(
       tex,
       mathStyle: display ? MathStyle.display : MathStyle.text,
       textStyle: style,
       settings: const TexParserSettings(maxExpand: 300, strict: Strict.error),
-      onErrorFallback: (_) => asWritten,
+      onErrorFallback: (_) => source,
     );
-    // The scale of the text is already on what stands inside it.
-    if (formula.parseError != null) {
-      return inline
-          ? MediaQuery.withNoTextScaling(child: asWritten)
-          : asWritten;
-    }
+    if (formula.parseError != null) return asWritten;
+    if (kIsWeb) unawaited(_loadFormulaFonts());
     // What can be selected is the source, unseen behind the formula and as
     // large as it: glyphs placed one by one have no text to copy.
     final drawn = Semantics(
@@ -72,6 +115,20 @@ class _Formula extends StatelessWidget {
         ],
       ),
     );
+    return !kIsWeb
+        ? _placed(drawn)
+        : ValueListenableBuilder(
+            valueListenable: _formulaFonts,
+            builder: (context, fonts, _) => switch (fonts) {
+              // The room it needs is known without the fonts.
+              null => _placed(Opacity(opacity: 0, child: drawn)),
+              true => _placed(drawn),
+              false => asWritten,
+            },
+          );
+  }
+
+  Widget _placed(Widget drawn) {
     return inline
         ? MediaQuery.withNoTextScaling(
             child: FittedBox(fit: BoxFit.scaleDown, child: drawn),
