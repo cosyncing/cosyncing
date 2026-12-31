@@ -934,7 +934,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   /// What is selected, as Markdown and as it is drawn.
   String? _selectedMarkdown;
   String? _selectedTranscriptText;
-  SessionFileReference? _pointerSelectedFile;
+  TranscriptPlace? _pointedPlace;
   Offset? _fileSelectionPointerOrigin;
   final _fileSelectionDelegate = TranscriptSelectionDelegate();
 
@@ -2874,14 +2874,14 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
 
   Widget _listenToTranscriptPointers(Widget child) => Listener(
     behavior: HitTestBehavior.translucent,
-    onPointerDown: _preparePointerFileSelection,
-    onPointerUp: (_) => _openPointerFileSelection(),
+    onPointerDown: _preparePointedPlace,
+    onPointerUp: (_) => _openPointedPlace(),
     // A drag moves the content with the finger, so the reader
     // heads the other way; a wheel scrolls the way it turns.
     onPointerMove: (event) {
       if (_fileSelectionPointerOrigin case final origin?) {
         if ((event.position - origin).distance > 4) {
-          _pointerSelectedFile = null;
+          _pointedPlace = null;
         }
       }
       if (event.delta.dy.abs() > 0.01) {
@@ -2894,7 +2894,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       }
     },
     onPointerCancel: (_) {
-      _pointerSelectedFile = null;
+      _pointedPlace = null;
       _cancelPrefetchMovement();
     },
     onPointerSignal: (event) {
@@ -2926,8 +2926,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     child: child,
   );
 
-  void _preparePointerFileSelection(PointerDownEvent event) {
-    _pointerSelectedFile = null;
+  /// With Ctrl or Cmd held, a press picks the selected path, or else the
+  /// address or file name under the pointer.
+  void _preparePointedPlace(PointerDownEvent event) {
+    _pointedPlace = null;
     _fileSelectionPointerOrigin = null;
     final keyboard = HardwareKeyboard.instance;
     if (event.buttons != kPrimaryButton ||
@@ -2938,7 +2940,6 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _selectedTranscriptText ?? '',
       explicit: true,
     );
-    if (selected == null) return;
     final hits = HitTestResult();
     WidgetsBinding.instance.hitTestInView(hits, event.position, event.viewId);
     // Interactive children keep their own action, even with a stale selection.
@@ -2951,23 +2952,28 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       return;
     }
     final transform = _fileSelectionDelegate.getTransformTo(null);
-    if (_fileSelectionDelegate.value.selectionRects.any(
+    final onSelection = _fileSelectionDelegate.value.selectionRects.any(
       (rect) =>
           MatrixUtils.transformRect(transform, rect).contains(event.position),
-    )) {
-      _pointerSelectedFile = selected;
-      _fileSelectionPointerOrigin = event.position;
-    }
+    );
+    _pointedPlace = selected != null && onSelection
+        ? (file: selected, address: null)
+        : transcriptPlaceUnder(hits, event.position);
+    if (_pointedPlace != null) _fileSelectionPointerOrigin = event.position;
   }
 
-  void _openPointerFileSelection() {
-    final selected = _pointerSelectedFile;
-    _pointerSelectedFile = null;
-    if (selected == null) return;
+  void _openPointedPlace() {
+    final place = _pointedPlace;
+    _pointedPlace = null;
+    if (place == null) return;
+    if (place.address case final address?) {
+      transcriptLinkOpener?.call(address);
+      return;
+    }
     final scope = SessionFileLinkScope.maybeOf(context);
     if (scope?.onFind != null &&
         (scope!.linksEnabled || scope.gate == SessionFileLinkGate.unknown)) {
-      scope.onFind!(selected);
+      scope.onFind!(place.file!);
     }
   }
 

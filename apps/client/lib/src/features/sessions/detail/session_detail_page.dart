@@ -78,6 +78,7 @@ import 'package:cosyncing_client/src/features/sessions/transcript/session_transc
 import 'package:cosyncing_client/src/features/sessions/transcript/session_transcript_progress.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/tool_display_mode.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/transcript_file_resolution.dart';
+import 'package:cosyncing_client/src/features/sessions/transcript/transcript_place.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/transcript_prefetch.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/transcript_steps.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/compact_file_strip.dart';

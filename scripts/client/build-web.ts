@@ -15,12 +15,15 @@
  *
  *   bun run scripts/client/build-web.ts
  */
+import { join } from 'node:path';
+
 import {
+  deferFormulaFonts,
   readWebSourceIdentity,
   stampWebCache,
   type WebSourceIdentity,
 } from './build-web-cache.ts';
-import { runClientCommand } from './run-client-command.ts';
+import { CLIENT_ROOT, runClientCommand } from './run-client-command.ts';
 import packageJson from '../../package.json';
 
 /**
@@ -90,6 +93,7 @@ export async function buildReleaseWeb(
     ...(options.noWasmDryRun ? ['--no-wasm-dry-run'] : []),
   ]);
   if (exitCode !== 0) return exitCode;
+  await deferFormulaFonts(join(CLIENT_ROOT, 'build', 'web'));
   return await stampWebCache({ sourceIdentity });
 }
 

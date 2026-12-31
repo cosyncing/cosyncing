@@ -58,8 +58,13 @@ them. Two rules exist because breaking them corrupts ordinary prose:
 Backslash handling follows CommonMark — only ASCII punctuation is escapable, and
 a backslash before anything else is a literal character. Consuming it
 unconditionally turns `C:\Data\config` into `C:Dataconfig` and `\d+` into `d+`.
-Text the parser does not recognize must survive byte for byte. Inline scanning is
-also length-bounded, because unbounded rescans of pathological input are
+Text the parser does not recognize must survive byte for byte. Formulas follow the
+desktop's rules, which keep prices as text; one that is not closed or cannot be
+read stays as written. `transcript_formula.dart` draws them with the package's
+glyphs and lays their source, unseen, behind them, since that is what selecting and
+copying read. A browser would load every font of the app before its first frame, so
+the web build lists these apart (`FormulaFonts.json`) and they load with the first
+formula. Inline scanning is also length-bounded, because unbounded rescans of pathological input are
 quadratic.
 
 Lists carry a depth per item. Nesting is read from two columns past the parent's
@@ -79,7 +84,8 @@ that session's tool history and delivered-file metadata. If neither resolves, an
 on-demand broker filename search looks for an exact basename or path suffix. One
 complete match opens directly; ambiguous or partial results show a chooser. The
 selected-text menu's **Find file in workspace** action and Ctrl/Cmd-click of a
-selection use this same flow. Ordinary prose is not automatically scanned.
+selection, or of a file name in any text, use this same flow; an address opens in the
+browser (`transcript_place.dart`). Ordinary prose is not automatically scanned.
 
 The read-only search API shares the existing file permissions and workspace gate.
 It rejects traversal, skips symlinks and common dependency/cache directories, and

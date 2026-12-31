@@ -67,6 +67,14 @@ and the PDF fonts, character maps and image decoders.
 | remark-math | 6.0.0 | MIT | Markdown math parser |
 | rehype-katex | 7.0.1 | MIT | Formula renderer |
 
+## Flutter client
+
+The packages in `apps/client/pubspec.lock` keep their own licences, which Flutter
+collects into the `NOTICES` of every build. Among them is `flutter_math_fork` 0.7.4
+(Apache-2.0), which draws formulas and bundles the KaTeX fonts (MIT). Flutter only
+collects a package's main licence, so `apps/client/assets/licenses/KaTeX.txt` adds
+the one of the fonts.
+
 ## Copied or adapted material
 
 | Path | Source | Version | License | Modified |

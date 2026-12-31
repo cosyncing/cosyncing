@@ -36,6 +36,8 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  # Draws the formulas in messages and Markdown files.
+  flutter_math_fork: ^0.7.4
   flutter_riverpod: ^2.6.1
   flutter_secure_storage: ^10.3.1
   flutter_timezone: ^5.1.0
@@ -83,6 +85,10 @@ dependency_overrides:
 flutter:
   uses-material-design: true
   generate: true
+  # Flutter collects only the main licence of a package. These join it in the
+  # app's notices.
+  licenses:
+    - assets/licenses/KaTeX.txt
   assets:
     # Per-harness brand marks for the usage surfaces, from tokdash's icon set.
     # Provenance is documented in assets/agents/README.md; all marks remain the
