@@ -424,6 +424,8 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       const box = first.getByLabel('Message', { exact: true });
       const other = first.locator('.tab').filter({ hasText: archive });
       const queue = first.locator('.tab').filter({ hasText: pi.title });
+      // The other session has a message box too, as soon as it is attached.
+      const left = first.locator('.tab.selected').getByText(archive, { exact: true });
       await first.keyboard.press('Control+End');
       await transcript.getByText('Inspect the queue').waitFor();
       primary.loseAnswers();
@@ -431,7 +433,7 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       await box.press('Control+Enter');
       expect((await pi.commands()).filter(c => c.kind === 'prompt').map(c => c.text)).toEqual(['Start with item 40']);
       await other.click();
-      await box.waitFor({ state: 'hidden' });
+      await left.waitFor();
       await pi.emit({ t: 'user', key: 'item-40', text: 'Start with item 40' });
       await queue.click();
       await transcript.getByText('Start with item 40', { exact: true }).waitFor();
@@ -443,7 +445,7 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       await first.waitForFunction(() => document.querySelector<HTMLButtonElement>('[title="Send prompt"]')?.disabled);
       await other.click();
       primary.resume();
-      await box.waitFor({ state: 'hidden' });
+      await left.waitFor();
       await queue.click();
       await box.waitFor();
       await first.locator('.control').filter({ hasText: 'Updating' }).waitFor({ state: 'hidden' });
