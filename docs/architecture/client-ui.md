@@ -243,14 +243,16 @@ with unavailable and partial disclosures; the usage report, not the overview,
 explains how activity is estimated. They never use session lifetime tokens or
 context-window occupancy as today's usage.
 
-Roster rows and session tabs use original harness artwork and the session's own
-status: three dots while it works, a filled question mark when it needs input,
-and a red dot for finished work to review. Idle rows carry no marker. A child
-request changes its parent's disclosure treatment, not its execution status.
-Cached identity never claims live activity. The working dots step a few times a
-second on native clients. They are the only status that moves, and they hold
-still on the web, where every frame of a perpetual animation repaints on the
-main thread, and with reduced motion.
+Roster rows, session tabs and the overview's queue use original harness artwork
+with the session's own status in its corner: a dot while it works, a question
+mark when it needs input, and a dot of another color for finished work to
+review. A running or waiting session shows that state even when an earlier answer
+is unread. Idle rows carry no marker. A project shows the most urgent state of
+its sessions on its folder. People choose the three colors, or none, under
+Settings → Display. A child request changes its parent's disclosure treatment,
+not its execution status. Cached identity never claims live activity. No status
+moves: on the web every frame of a perpetual animation repaints on the main
+thread.
 
 A session or project name that does not fit scrolls to its end while the mouse
 is over it, or when it is touched and held. The choices of a question wrap

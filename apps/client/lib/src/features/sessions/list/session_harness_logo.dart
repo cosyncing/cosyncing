@@ -1,15 +1,23 @@
+import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/components.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/usage/view/usage_agent_logo.dart';
 import 'package:flutter/material.dart';
 
 /// Original harness artwork, with adapter aliases resolved independently of
-/// usage-source support. Identity never carries execution status.
+/// usage-source support. A session's state sits in the corner of its logo, so
+/// the rest of a row belongs to the title.
 class SessionHarnessLogo extends StatelessWidget {
   /// Creates an unboxed harness mark.
   const SessionHarnessLogo({
     required this.tool,
     this.size = 14,
     this.tooltip = true,
+    this.named = true,
+    this.status = SessionStatus.idle,
+    this.ready = false,
+    this.readyKey,
     super.key,
   });
 
@@ -22,6 +30,18 @@ class SessionHarnessLogo extends StatelessWidget {
   /// Whether hovering names the harness. A roster row already names it in its
   /// own tooltip, so its logo does not need a second one per row.
   final bool tooltip;
+
+  /// Whether the harness is announced. A tab is announced by its title.
+  final bool named;
+
+  /// The state to show in the corner; idle shows none.
+  final SessionStatus status;
+
+  /// Whether a finished answer has not been read.
+  final bool ready;
+
+  /// Key of the mark while it says that an answer has not been read.
+  final Key? readyKey;
 
   @override
   Widget build(BuildContext context) {
@@ -46,11 +66,23 @@ class SessionHarnessLogo extends StatelessWidget {
       'agy' => l10n.sessionRosterAgentAntigravity,
       _ => tool,
     };
-    final logo = Semantics(
-      image: true,
-      label: label,
-      child: UsageAgentLogo(tool: id, size: size),
+    Widget logo = UsageAgentLogo(tool: id, size: size);
+    logo = named
+        ? Semantics(image: true, label: label, child: logo)
+        : ExcludeSemantics(child: logo);
+    if (tooltip) {
+      logo = Tooltip(message: label, excludeFromSemantics: !named, child: logo);
+    }
+    final idle = status == SessionStatus.idle;
+    if (idle && !ready) return logo;
+    final mark = sessionMark(context, status, ready: ready);
+    return MarkedPicture(
+      size: size,
+      shape: mark.shape,
+      color: mark.color,
+      label: mark.label,
+      markKey: idle ? readyKey : null,
+      child: logo,
     );
-    return tooltip ? Tooltip(message: label, child: logo) : logo;
   }
 }

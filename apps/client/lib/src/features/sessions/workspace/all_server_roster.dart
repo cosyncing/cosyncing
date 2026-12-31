@@ -19,7 +19,6 @@ import 'package:cosyncing_client/src/features/sessions/list/session_list_state.d
 import 'package:cosyncing_client/src/features/sessions/list/session_pin_store.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_pins_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
-import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_window_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/session_navigation.dart';
@@ -580,8 +579,12 @@ class _SessionRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
         child: Row(
           children: [
-            SessionHarnessLogo(tool: session.tool),
-            const SizedBox(width: 8),
+            SessionHarnessLogo(
+              tool: session.tool,
+              size: 16,
+              status: row.effectiveStatus,
+            ),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -599,11 +602,6 @@ class _SessionRow extends StatelessWidget {
                 ],
               ),
             ),
-            if (row.effectiveStatus != SessionStatus.idle) ...[
-              const SizedBox(width: 8),
-              SessionStatusMark(row.effectiveStatus),
-              const SizedBox(width: 4),
-            ],
           ],
         ),
       ),

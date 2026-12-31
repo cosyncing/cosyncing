@@ -5,8 +5,8 @@ import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_pane.dart';
-import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_window_controller.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_participants.dart';
@@ -383,7 +383,7 @@ void main() {
       expect(
         find.byWidgetPredicate(
           (widget) =>
-              widget is SessionStatusMark &&
+              widget is SessionHarnessLogo &&
               widget.status == SessionStatus.needsInput,
         ),
         findsOneWidget,
@@ -909,20 +909,23 @@ void main() {
     testWidgets('a collapsed header says what goes on inside, without counts', (
       tester,
     ) async {
-      await tester.pumpWidget(
-        roster([
-          alpha('a1', status: SessionStatus.needsInput),
-          alpha('a2', status: SessionStatus.working),
-          alpha('a3', status: SessionStatus.working),
-        ]),
-      );
-      await tester.pumpAndSettle();
+      Future<void> pump(SessionStatus first) async {
+        await tester.pumpWidget(
+          roster([
+            alpha('a1', status: first),
+            alpha('a2', status: SessionStatus.working),
+            alpha('a3', status: SessionStatus.working),
+          ]),
+        );
+        await tester.pumpAndSettle();
+      }
 
-      expect(find.byKey(const Key('session-row-codex/a1')), findsNothing);
-      expect(
-        find.byKey(const ValueKey('project-attention-/work/alpha')),
-        findsOneWidget,
+      final attention = find.byKey(
+        const ValueKey('project-attention-/work/alpha'),
       );
+      await pump(SessionStatus.needsInput);
+      expect(find.byKey(const Key('session-row-codex/a1')), findsNothing);
+      expect(attention, findsOneWidget);
       expect(
         find.byKey(const ValueKey('project-total-/work/alpha')),
         findsNothing,
@@ -931,6 +934,9 @@ void main() {
       final working = find.byKey(
         const ValueKey('project-working-/work/alpha'),
       );
+      expect(working, findsNothing, reason: 'the most urgent state wins');
+      await pump(SessionStatus.idle);
+      expect(attention, findsNothing);
       expect(working, findsOneWidget);
 
       // Open, the rows carry it themselves.

@@ -4,6 +4,7 @@ import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
+import 'package:cosyncing_client/src/design/state_mark_colors.dart';
 import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/errors/localized_user_facing_error.dart';
 import 'package:cosyncing_client/src/errors/user_facing_error.dart';
@@ -601,8 +602,8 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
       _MissingEntry(:final pin) => Row(
         key: entryKey(entry),
         children: [
-          SessionHarnessLogo(tool: pin.tool!),
-          const SizedBox(width: 8),
+          SessionHarnessLogo(tool: pin.tool!, size: 16),
+          const SizedBox(width: 10),
           Expanded(child: Text(l10n.sessionRosterMissingSession)),
           TextButton(
             onPressed: () => toggleRosterPin(context, pins!, pin),
@@ -1337,7 +1338,7 @@ _ProjectSignals _projectSignals(
   return (working: working, needsInput: needsInput, ready: ready);
 }
 
-/// A project row: folder, name, status marks, and a hover-only `+`.
+/// A project row: folder with its state, name, and a hover-only `+`.
 ///
 /// The directory is a hover tooltip on pointer devices. New session, Rename
 /// and Hide live behind a long press (a sheet on touch), a right-click or the
@@ -1562,10 +1563,32 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
     final showNew = widget.onNew != null && !touch && (_hovered || _focused);
     final compact = WindowSizeClass.of(context) == WindowSizeClass.compact;
     final radius = BorderRadius.circular(tokens.radiusMd);
+    // The most urgent state of what is inside. Open, the rows below say which
+    // session is working.
+    final signals = widget.signals;
+    final working = signals.working && widget.collapsed && !signals.needsInput;
+    final mark = signals.needsInput
+        ? sessionMark(context, SessionStatus.needsInput)
+        : working
+        ? sessionMark(context, SessionStatus.working)
+        : signals.ready
+        ? sessionMark(context, SessionStatus.idle, ready: true)
+        : null;
     Widget row = Row(
       children: [
-        StrokeIcon(StrokeGlyph.folder, color: tokens.textPrimary),
-        const SizedBox(width: 8),
+        MarkedPicture(
+          size: 16,
+          shape: mark?.shape,
+          color: mark?.color,
+          label: working
+              ? l10n.sessionRosterStatusWorking
+              : l10n.sessionRosterProjectAttention,
+          markKey: ValueKey(
+            'project-${working ? 'working' : 'attention'}-${group.key}',
+          ),
+          child: StrokeIcon(StrokeGlyph.folder, color: tokens.textPrimary),
+        ),
+        const SizedBox(width: 10),
         Expanded(
           child: MarqueeText(
             group.label,
@@ -1575,33 +1598,6 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
             ),
           ),
         ),
-        // Open, the rows below say which session it is.
-        if (widget.collapsed && widget.signals.working) ...[
-          const SizedBox(width: 8),
-          SessionStatusMark(
-            SessionStatus.working,
-            key: ValueKey('project-working-${group.key}'),
-          ),
-        ],
-        if (widget.signals.needsInput) ...[
-          const SizedBox(width: 8),
-          StatusMark(
-            key: ValueKey('project-attention-${group.key}'),
-            shape: StatusMarkShape.question,
-            color: tokens.statusNeedsInput,
-            label: l10n.sessionRosterProjectAttention,
-          ),
-        ] else if (widget.signals.ready) ...[
-          const SizedBox(width: 8),
-          Tooltip(
-            message: l10n.sessionRosterProjectAttention,
-            child: StatusDot(
-              key: ValueKey('project-attention-${group.key}'),
-              color: tokens.statusError,
-              size: 6,
-            ),
-          ),
-        ],
         if (showNew) ...[
           const SizedBox(width: 4),
           SizedBox.square(
@@ -1828,8 +1824,24 @@ class _SessionRow extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      SessionHarnessLogo(tool: session.tool, tooltip: false),
-                      const SizedBox(width: 8),
+                      // The display status: a parent whose own turn has ended
+                      // still reads Working while a subagent under it works.
+                      // Display only; Session Detail keeps the canonical
+                      // status.
+                      SessionHarnessLogo(
+                        tool: session.tool,
+                        size: 16,
+                        tooltip: false,
+                        status: liveStatus
+                            ? row.effectiveStatus
+                            : SessionStatus.idle,
+                        ready: liveStatus && readyToReview,
+                        readyKey: ValueKey(
+                          'session-ready-'
+                          '${sessionCompositeRosterKey(session)}',
+                        ),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Tooltip(
                           // Hover still reveals the full title. A touch hold
@@ -1863,23 +1875,6 @@ class _SessionRow extends StatelessWidget {
                         ),
                       ),
                       if (childCount > 0) _childDisclosure(context),
-                      if (liveStatus && readyToReview) ...[
-                        const SizedBox(width: 4),
-                        Tooltip(
-                          message: l10n.sessionRosterReadyToReview,
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: StatusDot(
-                              key: ValueKey(
-                                'session-ready-'
-                                '${sessionCompositeRosterKey(session)}',
-                              ),
-                              color: tokens.statusError,
-                              size: 6,
-                            ),
-                          ),
-                        ),
-                      ],
                       if (!liveStatus)
                         Text(
                           l10n.sessionRosterCachedRowLabel,
@@ -1887,18 +1882,6 @@ class _SessionRow extends StatelessWidget {
                             color: tokens.textTertiary,
                           ),
                         ),
-                      // The display status: a parent whose own turn has ended
-                      // still reads Working while a subagent under it works.
-                      // Display only; Session Detail keeps the canonical
-                      // status.
-                      if (liveStatus &&
-                          row.effectiveStatus != SessionStatus.idle) ...[
-                        const SizedBox(width: 4),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: SessionStatusMark(row.effectiveStatus),
-                        ),
-                      ],
                     ],
                   ),
                 ),
@@ -1928,13 +1911,14 @@ class _SessionRow extends StatelessWidget {
         )
         .length;
     final ready = descendants.where(readyKeys.contains).length;
-    final childColor = !liveStatus
-        ? tokens.textTertiary
-        : waiting > 0
-        ? tokens.statusNeedsInput
-        : ready > 0
-        ? tokens.statusError
-        : tokens.textTertiary;
+    final marks = StateMarkColors.of(context);
+    final childColor =
+        switch (liveStatus) {
+          true when waiting > 0 => marks.needsInput.resolve(context),
+          true when ready > 0 => marks.ready.resolve(context),
+          _ => null,
+        } ??
+        tokens.textTertiary;
     final disclosureLabel = row.childrenRevealed
         ? l10n.sessionRosterHideChildren(childCount)
         : l10n.sessionRosterShowChildren(childCount);

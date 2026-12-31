@@ -6,6 +6,7 @@ import 'package:cosyncing_client/src/features/attention/controller/attention_inb
 import 'package:cosyncing_client/src/features/attention/model/attention_inbox.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_repository.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
@@ -106,6 +107,10 @@ void main() {
     ),
   );
 
+  Finder marked(SessionStatus status) => find.byWidgetPredicate(
+    (widget) => widget is SessionHarnessLogo && widget.status == status,
+  );
+
   testWidgets('counts child input without changing parent execution state', (
     tester,
   ) async {
@@ -121,8 +126,8 @@ void main() {
     expect(find.text('child'), findsOneWidget);
     await tester.tap(find.text('Running').first);
     await tester.pumpAndSettle();
-    expect(find.text('Working'), findsOneWidget);
-    expect(find.text('Needs input'), findsNothing);
+    expect(marked(SessionStatus.working), findsOneWidget);
+    expect(marked(SessionStatus.needsInput), findsNothing);
   });
 
   testWidgets('a working subagent keeps its idle parent Running', (
@@ -194,7 +199,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('lead'), findsOneWidget);
     expect(find.text('nested'), findsOneWidget);
-    expect(find.text('Working'), findsNWidgets(2));
+    expect(marked(SessionStatus.working), findsNWidgets(2));
     for (final hidden in [
       'helper',
       'mid',

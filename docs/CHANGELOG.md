@@ -19,6 +19,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- In the phone and browser apps, the state of a session is a small mark on the
+  agent's logo, so titles get the whole row: a dot while it works, a dot of another
+  color for a finished answer you have not read, and a question mark when it needs
+  you. Settings → Display has eight colors for each, or none.
 - In the phone and browser apps, long lines in a file change continue below
   instead of running off the side. **Wrap lines** beside Copy puts them back on one
   line, and the app remembers the choice. It works for patches in the file viewer

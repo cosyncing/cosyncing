@@ -1,6 +1,6 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
-import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
+import 'package:cosyncing_client/src/design/state_mark_colors.dart';
 import 'package:cosyncing_client/src/features/settings/controller/conversation_display_controller.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
 import 'package:cosyncing_client/src/features/settings/view/tool_display_settings_page.dart';
@@ -71,54 +71,80 @@ class ConversationDisplaySettings extends ConsumerWidget {
   }
 }
 
-/// What the roster and tab indicators mean, drawn with the indicators
-/// themselves.
-class SessionIndicatorsSettings extends StatelessWidget {
-  /// Creates the indicator legend.
+/// The marks for a session's state: what each looks like and its color.
+class SessionIndicatorsSettings extends ConsumerWidget {
+  /// Creates the indicator choices.
   const SessionIndicatorsSettings({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final tokens = context.tokens;
+    final prefs =
+        ref.watch(conversationDisplayControllerProvider).valueOrNull ??
+        const ConversationDisplayPreferences();
+    final marks = prefs.marks;
+    Widget row(
+      String key,
+      String title,
+      StatusMarkShape shape,
+      StateMarkColor value,
+      StateMarkColors Function(StateMarkColor) change,
+    ) => SettingsRow(
+      stackTrailing: true,
+      title: Text(title),
+      trailing: SettingsSelect<StateMarkColor>(
+        key: Key('state-mark-$key'),
+        value: value,
+        options: [
+          for (final color in StateMarkColor.values)
+            SettingsSelectOption(
+              value: color,
+              label: l10n.settingsStateColor(color.name),
+              leading: SizedBox.square(
+                dimension: 16,
+                child: color == StateMarkColor.none
+                    ? null
+                    : ExcludeSemantics(
+                        child: StatusMark(
+                          shape: shape,
+                          color: color.resolve(context),
+                          label: title,
+                        ),
+                      ),
+              ),
+            ),
+        ],
+        onChanged: (color) => ref
+            .read(conversationDisplayControllerProvider.notifier)
+            .updatePreferences(marks: change(color)),
+      ),
+    );
     return SettingsSection(
       title: l10n.settingsEnhancementIndicators,
+      description: l10n.settingsEnhancementIndicatorsHint,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 16,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              StatusPill(
-                label: l10n.settingsEnhancementWorking,
-                color: tokens.statusWorking,
-              ),
-              StatusPill(
-                label: l10n.settingsEnhancementNeedsInput,
-                color: tokens.statusNeedsInput,
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  StatusDot(color: tokens.statusError),
-                  const SizedBox(width: 4),
-                  Text(
-                    l10n.settingsEnhancementReadyReview,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ],
+          row(
+            'working',
+            l10n.settingsEnhancementWorking,
+            StatusMarkShape.dot,
+            marks.working,
+            (color) => marks.copyWith(working: color),
           ),
-          const SizedBox(height: 12),
-          Text(
-            l10n.settingsEnhancementIndicatorsHint,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: tokens.textTertiary),
+          row(
+            'ready',
+            l10n.settingsEnhancementReadyReview,
+            StatusMarkShape.dot,
+            marks.ready,
+            (color) => marks.copyWith(ready: color),
+          ),
+          row(
+            'needs-input',
+            l10n.settingsEnhancementNeedsInput,
+            StatusMarkShape.question,
+            marks.needsInput,
+            (color) => marks.copyWith(needsInput: color),
           ),
         ],
       ),

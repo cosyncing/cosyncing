@@ -412,11 +412,7 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                           label: l10n.workspaceRunning,
                           detail: l10n.workspaceRunningDetail,
                           value: running,
-                          mark: const SessionStatusMark(
-                            SessionStatus.working,
-                            animate: false,
-                            size: 14,
-                          ),
+                          mark: const SessionStatusMark(SessionStatus.working),
                           selected: _filter == _OverviewFilter.working,
                           onTap: () =>
                               setState(() => _filter = _OverviewFilter.working),
@@ -447,7 +443,10 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                           label: l10n.workspaceUnreadCompletions,
                           detail: l10n.workspaceCompletionsDetail,
                           value: completions?.length,
-                          mark: StatusDot(color: tokens.statusError, size: 8),
+                          mark: const SessionStatusMark(
+                            SessionStatus.idle,
+                            ready: true,
+                          ),
                           selected: _filter == _OverviewFilter.completions,
                           onTap: () => setState(
                             () => _filter = _OverviewFilter.completions,
@@ -531,10 +530,7 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                       _lastPathSegment(cwd),
                     sessionToolLabel(l10n, session.tool),
                   ].join(' · '),
-                  trailing: SessionStatusMark(
-                    statusOf(session),
-                    showLabel: true,
-                  ),
+                  status: statusOf(session),
                   onTap: () => widget.onOpen(SessionRef.fromSession(session)),
                 ),
               if (showCompletions)
@@ -543,7 +539,7 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                     tool: entry.event.agent ?? '',
                     title: entry.event.sessionTitle ?? entry.event.title,
                     context: entry.event.summary ?? '',
-                    trailing: StatusDot(color: tokens.statusError, size: 8),
+                    ready: true,
                     onTap:
                         entry.event.agent == null ||
                             entry.event.sessionId == null
@@ -754,14 +750,18 @@ class _QueueRow extends StatelessWidget {
     required this.tool,
     required this.title,
     required this.context,
-    required this.trailing,
     required this.onTap,
+    this.status = SessionStatus.idle,
+    this.ready = false,
   });
 
   final String tool;
   final String title;
   final String context;
-  final Widget trailing;
+  final SessionStatus status;
+
+  /// Whether the row stands for a finished answer nobody has read.
+  final bool ready;
   final VoidCallback onTap;
 
   @override
@@ -792,8 +792,12 @@ class _QueueRow extends StatelessWidget {
                     borderRadius: BorderRadius.circular(tokens.radiusMd),
                   ),
                   // The context line already names the agent.
-                  child: ExcludeSemantics(
-                    child: SessionHarnessLogo(tool: tool, size: 16),
+                  child: SessionHarnessLogo(
+                    tool: tool,
+                    size: 18,
+                    named: false,
+                    status: status,
+                    ready: ready,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -821,8 +825,6 @@ class _QueueRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(width: 12),
-                trailing,
                 const SizedBox(width: 16),
                 StrokeIcon(
                   StrokeGlyph.arrowRight,

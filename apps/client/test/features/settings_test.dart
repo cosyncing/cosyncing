@@ -743,7 +743,11 @@ void main() {
       );
       expect(app.selected('conversation-spacing'), en.densityComfortable);
       expect(app.isOn('conversation-reading-width'), isFalse);
+      await app.reveal(find.byKey(const Key('state-mark-ready')));
+      expect(app.selected('state-mark-working'), en.settingsStateColor('blue'));
+      expect(app.selected('state-mark-ready'), en.settingsStateColor('orange'));
 
+      await app.pick('state-mark-needs-input', en.settingsStateColor('none'));
       await app.toggle('settings-show-background-sessions');
       await app.toggle('settings-show-vscode-sessions');
       await app.pick('tool-display-mode', en.toolDisplayCollapsedTitle);
@@ -772,6 +776,11 @@ void main() {
         en.settingsEnhancementFontSize(19),
       );
       expect(app.isOn('conversation-reading-width'), isTrue);
+      await app.reveal(find.byKey(const Key('state-mark-needs-input')));
+      expect(
+        app.selected('state-mark-needs-input'),
+        en.settingsStateColor('none'),
+      );
       await app.go(generalSettingsRoute);
       expect(app.selected('settings-read-aloud-rate-menu'), '1.5×');
       expect(app.isOn('settings-show-debug-views'), isTrue);
@@ -784,7 +793,8 @@ void main() {
       await app.writeRawSetting('ui_show_debug_views', 'maybe');
       await app.writeRawSetting(
         'conversation_display',
-        '{"fontSize": 99, "messageSpacing": 20, "readingWidth": true}',
+        '{"fontSize": 99, "messageSpacing": 20, "readingWidth": true, '
+            '"marks": {"working": "mauve", "ready": "green"}}',
       );
       app = await f.restart(initialLocation: displaySettingsRoute);
       expect(app.isOn('settings-show-background-sessions'), isFalse);
@@ -796,6 +806,9 @@ void main() {
       );
       expect(app.selected('conversation-spacing'), en.densitySpacious);
       expect(app.isOn('conversation-reading-width'), isTrue);
+      await app.reveal(find.byKey(const Key('state-mark-ready')));
+      expect(app.selected('state-mark-working'), en.settingsStateColor('blue'));
+      expect(app.selected('state-mark-ready'), en.settingsStateColor('green'));
       await app.go(generalSettingsRoute);
       expect(app.isOn('settings-show-debug-views'), isFalse);
 

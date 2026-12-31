@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/components.dart';
@@ -171,77 +169,33 @@ void main() {
   });
 
   group('StatusMark', () {
-    /// Which of the three dots is drawn larger; -1 while they hold still.
-    int lit(WidgetTester tester) {
-      final radii = <double>[];
-      expect(
-        find.descendant(
-          of: find.byType(StatusMark),
-          matching: find.byType(CustomPaint),
-        ),
-        paints..everything((method, arguments) {
-          if (method == #drawCircle) radii.add(arguments[1] as double);
-          return true;
-        }),
-      );
-      expect(radii, hasLength(3));
-      final largest = radii.reduce(math.max);
-      return radii.toSet().length == 1 ? -1 : radii.indexOf(largest);
-    }
-
-    /// The dot lit at each tenth of a second, without repeats.
-    Future<List<int>> beats(
-      WidgetTester tester,
-      Widget Function() build,
+    testWidgets('names itself, and stays named without a color', (
+      tester,
     ) async {
-      final seen = <int>[];
-      for (var i = 0; i < 20; i++) {
-        // A new widget each time: a list that rebuilds faster than the beat
-        // must not hold it back.
-        await tester.pumpWidget(_host(build()));
-        await tester.pump(const Duration(milliseconds: 100));
-        final dot = lit(tester);
-        if (seen.isEmpty || seen.last != dot) seen.add(dot);
-      }
-      return seen;
-    }
-
-    Widget mark({bool animate = true}) => StatusMark(
-      shape: StatusMarkShape.activity,
-      color: const Color(0xFF0D9488),
-      label: 'Working',
-      animate: animate,
-    );
-
-    testWidgets('names itself and lights its dots in turn', (tester) async {
       final semantics = tester.ensureSemantics();
-      await tester.pumpWidget(_host(mark()));
+      Widget mark(Color? color) => _host(
+        MarkedPicture(
+          size: 16,
+          shape: StatusMarkShape.dot,
+          color: color,
+          label: 'Working',
+          child: const SizedBox.expand(),
+        ),
+      );
+      final cut = find.descendant(
+        of: find.byType(MarkedPicture),
+        matching: find.byType(ClipPath),
+      );
+      await tester.pumpWidget(mark(const Color(0xFF0D9488)));
       expect(find.byTooltip('Working'), findsOneWidget);
       expect(find.bySemanticsLabel('Working'), findsOneWidget);
-      // It rests between beats, so it never holds a frame loop open.
-      await tester.pumpAndSettle();
-      expect((await beats(tester, mark)).take(5), [0, 1, 2, 0, 1]);
+      expect(cut, findsOneWidget);
+
+      await tester.pumpWidget(mark(null));
+      expect(find.byTooltip('Working'), findsNothing);
+      expect(find.bySemanticsLabel('Working'), findsOneWidget);
+      expect(cut, findsNothing, reason: 'the picture stays whole');
       semantics.dispose();
-    });
-
-    testWidgets('holds still with reduced motion, off screen, on the web and '
-        'as a legend', (tester) async {
-      await tester.pumpWidget(_host(mark(), disableAnimations: true));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(lit(tester), -1);
-
-      expect(
-        await beats(
-          tester,
-          () => TickerMode(enabled: false, child: mark()),
-        ),
-        [-1],
-      );
-      expect(await beats(tester, () => mark(animate: false)), [-1]);
-
-      StatusMark.debugAnimateOverride = false;
-      addTearDown(() => StatusMark.debugAnimateOverride = null);
-      expect(await beats(tester, mark), [-1]);
     });
   });
 

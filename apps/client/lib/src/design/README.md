@@ -84,16 +84,16 @@ The kit widgets read `AppTokens` for shape (radius, surfaces) but take a
 That keeps the design layer free of feature types while every surface reskins
 with the theme and reads correctly in dark mode.
 
-A session's status is a `StatusMark`: three dots for working, a filled question
-mark for needs input, a small ring for idle. The shape carries the meaning, so
-it reads without color. Dense rows and tabs show the glyph alone, with the label
-as tooltip and accessible name; pass `showLabel` where there is room.
+A session's status is a `StatusMark`: a dot for working, a filled question mark
+for needs input, a dot of another color for finished work nobody has read, a
+small ring for idle. In rows and tabs it sits in the corner of the agent's logo
+(`MarkedPicture`, `SessionHarnessLogo`), with the label as tooltip and
+accessible name; where there is no logo, pass `showLabel`. People choose the
+three colors, or none, in Settings (`StateMarkColors`, a theme extension), so
+nothing else may depend on them.
 
-The working dots are the only motion that may stay on screen. They step a few
-times a second from one shared timer, repaint nothing but themselves, and hold
-still with reduced motion, off screen, and always on the web. Do not add another
-perpetual animation (a pulsing dot, a looping shimmer): on the web renderer
-every animation frame repaints and presents on the main thread, and a few of
+Do not add a perpetual animation (a pulsing dot, a looping shimmer): on the web
+renderer every animation frame repaints and presents on the main thread, and a few of
 them made the whole workspace lag. `StatusDot.pulse` remains for a short-lived
 surface only.
 

@@ -6,10 +6,10 @@
 // broker and time are fake. Waits are bounded pumps of fake time.
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_page.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_rename_region.dart';
-import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/gestures.dart';
@@ -1547,7 +1547,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('cached-roster-pane')),
-            matching: find.byType(SessionStatusMark),
+            matching: find.byType(StatusMark),
           ),
           findsNothing,
         );
