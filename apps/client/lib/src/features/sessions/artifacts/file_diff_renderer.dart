@@ -424,7 +424,7 @@ class _RenderedDiff extends StatelessWidget {
           alignment: Alignment.centerLeft,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Text(
-            '$marker$text',
+            marker + text,
             maxLines: 1,
             softWrap: false,
             style: style.copyWith(color: foreground),

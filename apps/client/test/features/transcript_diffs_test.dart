@@ -413,8 +413,9 @@ void main() {
       // A transcript that follows its tail stays on the tail as the diff
       // grows, so the proving drag goes back up into history.
       expect(before, closeTo(position.maxScrollExtent, 32));
-      await app.tester.drag(
-        find.byKey(const Key('tool-diff-view')),
+      final diff = app.tester.getRect(find.byKey(const Key('tool-diff-view')));
+      await app.tester.dragFrom(
+        diff.bottomCenter - const Offset(0, 60),
         const Offset(0, 200),
       );
       await app.settle();

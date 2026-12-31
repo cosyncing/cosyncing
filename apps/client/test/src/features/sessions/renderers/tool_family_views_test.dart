@@ -10,8 +10,12 @@ import 'package:cosyncing_client/src/features/sessions/renderers/message_rendere
 // The canonical renderer imports keep their stable package paths for
 // boundary-safe package import resolution.
 import 'package:cosyncing_client/src/features/sessions/transcript/session_transcript_display.dart';
+import 'package:cosyncing_client/src/features/settings/controller/conversation_display_controller.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../../../support/in_memory_conversation_display_store.dart';
 
 void main() {
   group('command family', () {
@@ -182,19 +186,26 @@ Future<void> _pumpTool(
     sourceIndices: const [0],
   );
   await tester.pumpWidget(
-    MaterialApp(
-      key: ValueKey('$brightness-$locale-$expanded'),
-      locale: locale,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      theme: buildAppTheme(tokens, brightness),
-      home: Scaffold(
-        body: SingleChildScrollView(
-          child: Builder(
-            builder: (context) => buildToolTranscriptRenderer(
-              context,
-              entry,
-              toolsExpanded: expanded,
+    ProviderScope(
+      overrides: [
+        conversationDisplayStoreProvider.overrideWithValue(
+          InMemoryConversationDisplayStore(),
+        ),
+      ],
+      child: MaterialApp(
+        key: ValueKey('$brightness-$locale-$expanded'),
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: buildAppTheme(tokens, brightness),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Builder(
+              builder: (context) => buildToolTranscriptRenderer(
+                context,
+                entry,
+                toolsExpanded: expanded,
+              ),
             ),
           ),
         ),

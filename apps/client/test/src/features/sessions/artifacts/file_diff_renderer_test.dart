@@ -32,6 +32,7 @@ Widget _host(
   SessionFilePreview preview, {
   FilePaneView? initialView,
   ValueChanged<FilePaneView>? onViewChanged,
+  double height = 420,
 }) {
   const spec = kAppPalette;
   return MaterialApp(
@@ -41,7 +42,7 @@ Widget _host(
     home: Scaffold(
       body: SizedBox(
         width: 800,
-        height: 420,
+        height: height,
         child: FileViewerPane(
           content: FileViewerSource(preview: preview),
           sessionLabel: 'codex · patch',
@@ -122,13 +123,13 @@ void main() {
       final tokens = kAppPalette.light;
 
       final surfaces = tester
-          .widgetList<Container>(
+          .widgetList<ColoredBox>(
             find.descendant(
               of: find.byKey(const Key('file-viewer-diff')),
-              matching: find.byType(Container),
+              matching: find.byType(ColoredBox),
             ),
           )
-          .map((container) => container.color)
+          .map((box) => box.color)
           .toList();
       // Zero new tokens: the rendered diff paints on the same four the
       // transcript's inline diff already uses.
@@ -153,9 +154,17 @@ void main() {
 
     testWidgets('long lines continue under their own text, beside one marker '
         'and one number, until wrap is switched off', (tester) async {
+      // Tall enough to build every row.
+      tester.view
+        ..physicalSize = const Size(800, 2600)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       final long = 'word ' * 60;
       await tester.pumpWidget(
-        _host(_diffPreview('$_patch+$long\n+${'x' * 2500}\n+end\n')),
+        _host(
+          _diffPreview('$_patch+$long\n+${'x' * 2500}\n+end\n'),
+          height: 2600,
+        ),
       );
       await tester.pump();
       final line = find.text(long);
