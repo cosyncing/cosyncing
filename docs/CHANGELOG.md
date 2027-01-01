@@ -11,6 +11,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.19.0 — 2027-01-02
+
 ### Changed
 
 - On a phone, every small menu is now a sheet from the bottom with symbols and rows

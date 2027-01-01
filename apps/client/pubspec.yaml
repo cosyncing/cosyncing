@@ -1,7 +1,7 @@
 name: cosyncing_client
 description: "Cross-platform client for cosyncing brokers"
 publish_to: 'none'
-version: 0.18.0+55
+version: 0.19.0+56
 
 environment:
   sdk: ^3.12.2
