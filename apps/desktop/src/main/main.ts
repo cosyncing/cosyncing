@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, session, screen, shell, Tray, type IpcMainInvokeEvent, type Rectangle } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, session, screen, shell, Tray, type IpcMainInvokeEvent, type Rectangle } from 'electron';
 import { mkdir, mkdtemp, readFile, rename, writeFile, unlink, rmdir } from 'node:fs/promises';
 import { writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import { connect, originOf, type Client, type Profile, type Ref, type Stream, ty
   type Operation, type Arguments, type Outgoing } from '@cosyncing/broker-client';
 import { pageOf, sessionKey, sessionRef, type Account, type Alert, type Tab, type Drop, type WindowEvent } from '@cosyncing/client-core';
 import { home, introduce } from './identity';
+import { hasVault, outdated, prepareVault, seal, unseal, vaultAvailable } from './vault';
 import { content } from './content';
 import { redeem } from './pairing';
 import * as installer from './install';
@@ -105,13 +106,6 @@ function client(id: string) {
   if (!found) throw Error('Reconnect to this server.');
   return found;
 }
-// Whether there is a credential store at all. Only Linux may have none. This
-// must not open the store: macOS would ask for Keychain access at first launch.
-const hasVault = () => process.platform !== 'linux' ||
-  !['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend());
-async function vaultAvailable() {
-  return hasVault() && await safeStorage.isAsyncEncryptionAvailable();
-}
 ipcMain.handle('can-remember', event => { verify(event); return hasVault(); });
 // Serialize profile edits across windows, including verification and publishing.
 let writing = Promise.resolve();
@@ -136,14 +130,6 @@ async function readRows<T>(file: string): Promise<T[]> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   }
-}
-async function seal(value: string) {
-  if (!await vaultAvailable()) throw Error('Unlock OS credential storage or uncheck Remember.');
-  return (await safeStorage.encryptStringAsync(value)).toString('base64');
-}
-async function unseal(value: string) {
-  if (!await vaultAvailable()) throw Error('Unlock OS credential storage.');
-  return (await safeStorage.decryptStringAsync(Buffer.from(value, 'base64'))).result;
 }
 async function record(id: string, access: Access, merged = saved.get(id)?.merged): Promise<Saved> {
   const { origin, policy, boundKey } = access;
@@ -242,24 +228,33 @@ async function restore() {
       }
     }
   } catch { /* Missing or unreadable positions use the primary monitor. */ }
+  let changed = false;
   for (const proxy of await readRows<Proxy>(proxyFile)) {
     const { id, name, origin, sealed } = proxy;
     const profile: Proxy = { id, name, origin, sealed, locked: proxy.locked };
     proxies.set(id, profile);
     if (sealed) {
       try {
-        const credentials = JSON.parse(await unseal(sealed));
+        const text = await unseal(sealed);
+        const credentials = JSON.parse(text);
         if (credentials.origin === origin) profile.authorization = credentials.authorization;
+        if (outdated(sealed)) {
+          profile.sealed = await seal(text);
+          changed = true;
+        }
       } catch { /* Keep this proxy blocked until the user signs in again. */ }
     }
   }
-  let changed = false;
   for (const row of await readRows<Saved>(records)) {
     saved.set(row.id, row);
     try {
-      const access: Access = row.sealed ? JSON.parse(await unseal(row.sealed)) :
-        { origin: row.origin, policy: row.policy, boundKey: row.boundKey };
+      const text = row.sealed && await unseal(row.sealed);
+      const access: Access = text ? JSON.parse(text) : { origin: row.origin, policy: row.policy, boundKey: row.boundKey };
       if (access.origin !== row.origin) continue;
+      if (text && outdated(row.sealed)) {
+        row.sealed = await seal(text);
+        changed = true;
+      }
       if (await migrateProxies(access)) {
         saved.set(row.id, await record(row.id, access));
         changed = true;
@@ -638,6 +633,7 @@ ipcMain.handle('content', (event, readingId: string, edit: ContentEdit) => {
 });
 let paired: { id: string; name: string } | undefined;
 async function preparePairing() {
+  await prepareVault();
   if (!await vaultAvailable() || await unseal(await seal('ready')) !== 'ready') throw Error();
 }
 async function savePairing(access: Awaited<ReturnType<typeof redeem>>) {
@@ -720,8 +716,9 @@ ipcMain.handle('add', async (event, profile: Profile, remember: boolean, renew?:
     const origin = originOf(profile.origin);
     const known = renew === undefined ? undefined : saved.get(renew) ?? temporary.get(renew);
     if (renew !== undefined && known?.origin !== origin) throw Error('Profile changed.');
-    if (remember && (profile.token || profile.offer) && !await vaultAvailable()) {
-      throw Error('Unlock OS credential storage or uncheck Remember.');
+    if (remember && (profile.token || profile.offer)) {
+      if (!await vaultAvailable()) throw Error('Unlock OS credential storage or uncheck Remember.');
+      await prepareVault();
     }
     const identity = known?.id.replace(/^temporary-/, '') ?? randomUUID();
     const id = known?.id ?? (remember ? identity : 'temporary-' + identity);
@@ -1293,6 +1290,7 @@ else {
     session.defaultSession.setPermissionCheckHandler(() => false);
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
       (_details, answer) => answer({ cancel: true }));
+    void prepareVault();
     await restore();
     try {
       const options = JSON.parse(await readFile(optionsFile, 'utf8'));

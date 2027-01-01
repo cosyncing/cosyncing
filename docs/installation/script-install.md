@@ -237,11 +237,16 @@ Mac archives do not, so run the new signed all-in-one installer once with those
 clients closed to register them. Unrecognized clients and applications outside
 the exact destinations, including a macOS app in `/Applications`, stay unchanged.
 
-On a Mac, macOS asks for your login password when the updated desktop app starts
-for the first time, before its window opens. The app is not signed with an Apple
-certificate, so macOS takes each version for a new program. **Always Allow** lets
-it read the sign-ins it saved. After **Deny** the app opens without them, keeps
-them, and asks again at its next start.
+On a Mac, macOS asks for your login password one last time when the desktop app
+starts after an update from 0.17 or 0.18, before its window opens. Those versions
+saved sign-ins for one version of the app only. **Allow** is enough: the app then
+saves them so that later versions can read them, and macOS does not ask again.
+After **Deny** the app opens without them, keeps them, and asks again at its next
+start. A new installation never asks.
+
+The key for these sign-ins is in your login keychain, as **cosyncing desktop
+sign-ins**. Other programs you run under the same account can read it, as they
+can on Windows and Linux.
 
 ### Linux sandbox
 

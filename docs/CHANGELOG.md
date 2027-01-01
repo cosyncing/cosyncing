@@ -13,6 +13,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- On a Mac, the desktop app asks for your login password one last time after the
+  update to this version. Later updates keep your sign-ins without a question, and a
+  new installation never asks. Going back to 0.18.0 or earlier means signing in again.
+- On Windows, a desktop app that ended abruptly within seconds of its very first
+  sign-in could not read that sign-in any more. The first sign-in now waits until its
+  key is on disk, which takes up to ten seconds, once.
 - The phone and browser apps said "Can't reach" about a server that had been out of
   reach for a moment only, for instance while a phone's network was still waking up,
   and kept saying so until you tapped **Retry**. They now ask again by themselves, and

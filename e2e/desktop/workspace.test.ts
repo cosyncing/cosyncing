@@ -1,5 +1,6 @@
 import { test, expect } from 'bun:test';
 import { dirname, join, sep } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { Database } from 'bun:sqlite';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -2106,6 +2107,15 @@ test('continue a draft from an open previous app and pair with a newly installed
             decryptStringAsync: async (id: Buffer) => ({ result: vault.get(id.toString()) }),
           });
         });
+        // On a Mac the app uses the system's own tool, here with a keychain of this home.
+        if (process.platform === 'darwin') {
+          const keychain = join(broker.paths.home, 'Library/Keychains/login.keychain-db');
+          for (const folder of ['Keychains', 'Preferences']) mkdirSync(join(broker.paths.home, 'Library', folder), { recursive: true });
+          for (const args of [['create-keychain', '-p', 'test', keychain], ['list-keychains', '-d', 'user', '-s', keychain],
+            ['default-keychain', '-d', 'user', '-s', keychain], ['unlock-keychain', '-p', 'test', keychain], ['set-keychain-settings', keychain]]) {
+            execFileSync('/usr/bin/security', args, { env: { ...process.env, HOME: broker.paths.home }, timeout: 20000 });
+          }
+        }
         const installed = await startBroker({ name: 'workspace-installer', token: true });
         try {
           const paired = await PiBridgeSession.open(installed.client(), installed.paths.root, 'local', { title: 'Installed workspace' });
@@ -2117,6 +2127,10 @@ test('continue a draft from an open previous app and pair with a newly installed
           await page.getByTitle(installed.url, { exact: true }).waitFor();
           await page.getByRole('navigation').getByText(paired.title, { exact: true }).waitFor();
           expect(readdirSync(home).some(name => name.startsWith('client-pairing.json'))).toBe(false);
+          if (process.platform === 'darwin') {
+            const servers = JSON.parse(readFileSync(join(await app.evaluate(({ app }) => app.getPath('userData')), 'servers.json'), 'utf8'));
+            expect(servers.find((server: { origin: string }) => server.origin === installed.url).sealed).toStartWith('mac1:');
+          }
           expect(await page.evaluate(() => JSON.stringify(localStorage).includes('cosyncing://pair'))).toBe(false);
           for (const origin of [installed.url, 'https://away.invalid', broker.url]) await forgetServer(page, origin);
           await page.getByLabel('Server address').waitFor();
