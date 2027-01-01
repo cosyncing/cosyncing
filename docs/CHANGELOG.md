@@ -31,6 +31,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - On an Android phone, **Settings › Appearance › Full screen** hides the clock, the
   battery and the phone's buttons; swipe from an edge to see them. Beside a camera
   hole stands the bar of the session, so that strip is not lost. Off at first.
+- The files of a session are a plain list: a tap opens one, holding it offers
+  Download and Open with, and the magnifying glass finds a name in the folder. On a
+  phone an open file has one bar instead of three. What kind of file it is, how large
+  it is and where it lies stand in its ⋯ menu.
 
 ### Fixed
 

@@ -63,11 +63,42 @@ void main() {
 
       await app.tapKey('session-detail-view-menu');
       await app.tapKey('session-detail-view-item-files');
-      await app.tapKey('session-detail-files-preview-plan.md');
+      // The bar's search narrows the folder by name.
+      Finder row(String name) =>
+          find.byKey(ValueKey('session-detail-files-row-$name'));
+      await app.tapKey('session-detail-find');
+      await app.enterText(
+        find.byKey(const Key('session-detail-files-narrow')),
+        'PLAN',
+      );
+      expect(row('plan.md'), findsOneWidget);
+      expect(row('notes.md'), findsNothing);
+      await app.tapKey('session-detail-find');
+      expect(row('notes.md'), findsOneWidget);
+      await app.tapKey('session-detail-files-row-plan.md');
       await app.pumpUntil(
         () => document.evaluate().isNotEmpty,
         reason: 'the document opens from the Files list',
       );
+      // One bar for both: the session's, with the name of the file. What the
+      // file is stands in its menu.
+      Finder inside(String key, String text) => find.descendant(
+        of: find.byKey(Key(key)),
+        matching: find.text(text),
+      );
+      expect(
+        inside('session-detail-view-title', 'plan.md').evaluate(),
+        isNotEmpty,
+      );
+      expect(find.byKey(const Key('file-viewer-name')), findsNothing);
+      await app.tapKey('file-viewer-more');
+      expect(
+        app.tester
+            .widget<Text>(find.byKey(const Key('file-viewer-facts')))
+            .data,
+        'Markdown · 40 bytes · Read-only',
+      );
+      await app.tapKey('file-viewer-menu-copy');
       await systemBack();
       expect(document, findsNothing);
       expect(files, findsOneWidget, reason: 'Back returns to the list first');
@@ -120,9 +151,12 @@ void main() {
       );
       await app.tapKey('session-detail-view-menu');
       await app.tapKey('session-detail-view-item-files');
-      await app.tapKey('session-detail-files-preview-plan.md');
+      await app.tapKey('session-detail-files-row-plan.md');
       await app.pumpUntil(
-        () => find.text('Rendered').evaluate().isNotEmpty,
+        () => find
+            .byKey(const Key('file-viewer-mode-rendered'))
+            .evaluate()
+            .isNotEmpty,
         reason: 'shared Markdown reader opens',
       );
       expect(find.byKey(const Key('session-detail-files')), findsOneWidget);
@@ -180,12 +214,12 @@ void main() {
       );
       await app.tapKey('session-detail-files');
       await app.tapKey('open-files-browse');
-      await app.tapKey('session-detail-files-preview-notes.md');
+      await app.tapKey('session-detail-files-row-notes.md');
       await app.tapKey('session-detail-files');
       await app.tap(find.byTooltip('Pin file'));
       await app.dismissModal();
       await openFile('plan.md');
-      await app.tapKey('file-viewer-close');
+      await app.closeFile();
       await app.tap(find.text('Undo'));
       final panes = app.container
           .read(filePanesControllerProvider)
@@ -369,7 +403,7 @@ void main() {
       for (final path in ['log.md', 'todo.md']) {
         await app.tapKey('session-detail-files');
         await app.tapKey('open-files-browse');
-        await app.tapKey('session-detail-files-preview-$path');
+        await app.tapKey('session-detail-files-row-$path');
       }
       await app.tapKey('session-detail-files');
       List<String> visibleOrder() => app.tester
@@ -399,13 +433,13 @@ void main() {
 
       await app.dismissModal();
       await openFile('plan.md');
-      await app.tapKey('file-viewer-close');
+      await app.closeFile();
       await app.waitFor(find.text('Closed plan.md'));
       await app.waitForAbsent(find.byType(SnackBar));
       expect(find.text('plan.md'), findsNothing);
 
       await openFile('log.md');
-      await app.tapKey('file-viewer-close');
+      await app.closeFile();
       await app.waitFor(find.text('Closed log.md'));
       final closeNotice = find.descendant(
         of: find.byType(SnackBar),
@@ -426,7 +460,7 @@ void main() {
       );
       await app.settle();
       await openFile('notes.md');
-      await app.tapKey('file-viewer-close');
+      await app.closeFile();
       await app.waitFor(find.text('Closed notes.md'));
       await app.elapse(const Duration(seconds: 8));
       expect(find.text('Closed notes.md'), findsOneWidget);
@@ -478,7 +512,7 @@ void main() {
         await app.tapKey('session-detail-view-item-files');
         if (outcome == 'late setup') platform.pending = Completer<void>();
         platform.fail = outcome == 'failure';
-        await app.tapKey('session-detail-files-preview-report.html');
+        await app.tapKey('session-detail-files-row-report.html');
         if (outcome == 'incomplete') {
           await app.waitFor(find.byKey(const Key('file-viewer-truncated')));
           expect(files.completeReads, [completeHtmlDocumentMaxBytes]);
@@ -527,7 +561,7 @@ void main() {
             isTrue,
             reason: 'stale cleanup cannot blank replacement',
           );
-          await app.tapKey('file-viewer-close');
+          await app.closeFile();
           await app.pumpUntil(
             () => replacement.blanked,
             reason: 'close destroys document',
@@ -547,7 +581,7 @@ void main() {
             reason: 'the document runs from its complete bytes',
           );
           expect(find.byKey(const Key('file-viewer-truncated')), findsNothing);
-          await app.tapKey('file-viewer-close');
+          await app.closeFile();
           return;
         }
         if (outcome == 'stale error') {
@@ -576,7 +610,7 @@ void main() {
             find.byKey(const Key('file-viewer-render-failed')),
             findsNothing,
           );
-          await app.tapKey('file-viewer-close');
+          await app.closeFile();
           return;
         }
 
@@ -597,7 +631,7 @@ void main() {
             reason: 'retired controller finishes teardown',
           );
           expect(replacement.running, isTrue);
-          await app.tapKey('file-viewer-close');
+          await app.closeFile();
           return;
         }
 
@@ -702,13 +736,13 @@ void main() {
               platform.controllers.last.running,
           reason: 'returning recreates',
         );
-        await app.tapKey('file-viewer-close');
+        await app.closeFile();
         await app.pumpUntil(
           () => platform.controllers.every((c) => c.blanked),
           reason: 'all owned documents retired',
         );
         final closed = platform.controllers.length;
-        await app.tapKey('session-detail-files-preview-report.html');
+        await app.tapKey('session-detail-files-row-report.html');
         await app.pumpUntil(
           () =>
               platform.controllers.length > closed &&
@@ -720,7 +754,7 @@ void main() {
           contains('Ship it'),
           reason: 'close and reopen keep the page storage',
         );
-        await app.tapKey('file-viewer-close');
+        await app.closeFile();
         await app.pumpUntil(
           () => platform.controllers.every((c) => c.blanked),
           reason: 'reopened document retired',
@@ -781,7 +815,7 @@ void main() {
         expect(player.sources, isEmpty);
         await app.tapKey('session-detail-view-menu');
         await app.tapKey('session-detail-view-item-files');
-        await app.tapKey('session-detail-files-preview-legacy.mp4');
+        await app.tapKey('session-detail-files-row-legacy.mp4');
         await _pumpNativeIoUntil(app, () => player.sources.isNotEmpty);
         if (closeDuringCreation) {
           await app.pumpUntil(
@@ -789,7 +823,7 @@ void main() {
             reason: 'native player creation begins',
           );
           final file = File.fromUri(Uri.parse(player.sources.single.uri!));
-          await app.tapKey('file-viewer-close');
+          await app.closeFile();
           expect(file.existsSync(), isTrue);
           player.allowCreation.complete();
           await _pumpNativeIoUntil(app, () => !file.parent.existsSync());
@@ -808,7 +842,7 @@ void main() {
           );
           final file = File.fromUri(Uri.parse(player.sources.single.uri!));
           await _pumpNativeIoUntil(app, () => !file.parent.existsSync());
-          await app.tapKey('file-viewer-close');
+          await app.closeFile();
           expect(app.activeTabKey, 'codex/s1');
           return;
         }
@@ -862,7 +896,7 @@ void main() {
           await app.waitFor(find.byTooltip('Play'));
           expect(player.plays, 2, reason: 'resuming does not auto-play');
         }
-        await app.tapKey('file-viewer-close');
+        await app.closeFile();
         app.tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.resumed,
         );
@@ -914,14 +948,14 @@ void main() {
         await app.tapKey('session-detail-view-menu');
         await app.tapKey('session-detail-view-item-files');
         expect(files.loads, 0, reason: 'listing files does not decode images');
-        await app.tapKey('session-detail-files-preview-picture.png');
+        await app.tapKey('session-detail-files-row-picture.png');
         await app.pumpUntil(
           () => files.loads == 1,
           reason: 'only the selected image loads',
         );
         expect(find.byKey(const Key('file-viewer-copy')), findsNothing);
         expect(find.byKey(const Key('file-viewer-wrap')), findsNothing);
-        await app.tapKey('file-viewer-close');
+        await app.closeFile();
         expect(
           files.releases,
           1,
@@ -966,7 +1000,7 @@ void main() {
       await app.openFromRoster('s1', cwd: '/work/studio');
       await app.tapKey('session-detail-view-menu');
       await app.tapKey('session-detail-view-item-files');
-      await app.tapKey('session-detail-files-preview-picture.png');
+      await app.tapKey('session-detail-files-row-picture.png');
       await app.pumpUntil(
         () => files.loads == 1,
         reason: 'selected image loads',
@@ -1055,7 +1089,7 @@ void main() {
       }),
     });
     Future<void> open(String name) async {
-      await app.tapKey('session-detail-files-preview-$name');
+      await app.tapKey('session-detail-files-row-$name');
       await app.waitFor(find.byKey(const Key('file-viewer-pane')));
     }
 
@@ -1130,7 +1164,7 @@ void main() {
             '',
           ].join('\n'),
         }, viewport: viewport);
-        await app.tapKey('session-detail-files-preview-main.py');
+        await app.tapKey('session-detail-files-row-main.py');
         await app.waitFor(find.byKey(const Key('file-viewer-pane')));
         await app.tapKey('file-viewer-find');
         await app.enterText(
@@ -1204,7 +1238,7 @@ void main() {
       await app.tapKey('session-detail-view-menu');
       await app.tapKey('session-detail-view-item-files');
       for (final name in ['slides.pptx', 'document.docx']) {
-        await app.tapKey('session-detail-files-open-with-$name');
+        await app.fileAction(name, 'open-with');
         await app.pumpUntil(
           () => opener.openedPaths.contains(name),
           reason: 'OS receives the original document filename',
@@ -1238,9 +1272,9 @@ void main() {
       await app.openFromRoster('s1', cwd: '/work/studio');
       await app.tapKey('session-detail-view-menu');
       await app.tapKey('session-detail-view-item-files');
-      await app.tapKey('session-detail-files-preview-picture.png');
+      await app.tapKey('session-detail-files-row-picture.png');
       await app.pumpUntil(() => files.loads == 1, reason: 'request is held');
-      await app.tapKey('file-viewer-close');
+      await app.closeFile();
       pending.complete(
         FileMediaSource(bytes: _png, release: () => files.releases++),
       );

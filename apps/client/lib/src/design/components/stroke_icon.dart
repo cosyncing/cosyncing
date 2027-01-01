@@ -216,6 +216,15 @@ enum StrokeGlyph {
 
   /// A list of tasks.
   tasks,
+
+  /// The text a file is written in.
+  code,
+
+  /// Rows and columns.
+  table,
+
+  /// Long lines that go on below.
+  wrap,
 }
 
 /// Paints a [StrokeGlyph] at [size] logical pixels.
@@ -422,6 +431,9 @@ const Map<StrokeGlyph, List<String>> _outlines = {
   StrokeGlyph.tasks: [
     'M12 6h8M12 12h8M12 18h8M4 6l1.5 1.5L8.5 4.500M4 17l1.5 1.500 3-3',
   ],
+  StrokeGlyph.code: ['M8 7l-5 5 5 5M16 7l5 5-5 5'],
+  StrokeGlyph.table: ['R4 5 16 14 2', 'M4 10h16M10 5v14'],
+  StrokeGlyph.wrap: ['M4 6h16M4 12h13a3 3 0 0 1 0 6h-5m2-2-2 2 2 2M4 18h4'],
 };
 
 /// Parsed once per glyph; the outlines are constant.

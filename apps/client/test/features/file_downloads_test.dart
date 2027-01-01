@@ -25,6 +25,7 @@ import '../support/feature/cosyncing_app.dart';
 import '../support/feature/fake_broker.dart';
 import '../support/feature/fake_file_downloads.dart';
 import '../support/feature/roster_driver.dart';
+import '../support/feature/session_driver.dart';
 import '../support/feature/transcript_wire.dart';
 
 void main() {
@@ -114,13 +115,12 @@ void main() {
       await app.tapKey('session-detail-view-item-files');
       if (scenario == 'viewer header') {
         // The open document's own Download starts the same transfer as the
-        // list row; beside the phone's Source/Rendered toggle it is folded
-        // into the header menu with Copy and Open with.
-        await app.tapKey('session-detail-files-preview-审阅意见.md');
+        // list row. It stands in the menu of the one bar.
+        await app.tapKey('session-detail-files-row-审阅意见.md');
         await app.tapKey('file-viewer-more');
         await app.tapKey('file-viewer-menu-download');
       } else {
-        await app.tapKey('session-detail-files-download-审阅意见.md');
+        await app.fileAction('审阅意见.md', 'download');
       }
       final engine = native.launches.single;
       expect(engine.enqueued, hasLength(1));
@@ -130,7 +130,7 @@ void main() {
       if (scenario == 'simultaneous completion' ||
           scenario == 'queued save loses foreground' ||
           scenario == 'queued picker dismissed') {
-        await app.tapKey('session-detail-files-download-审阅意见.md');
+        await app.fileAction('审阅意见.md', 'download');
         secondId = engine.enqueued.last.taskId;
         expect(secondId, isNot(id));
         save.pending = Completer<void>();
@@ -702,6 +702,10 @@ void main() {
             code: 'write_failed',
             message: 'Manual provider failure',
           );
+        await app.pumpUntil(
+          () => find.byType(SnackBar).evaluate().isEmpty,
+          reason: 'the notice that covers the row goes away',
+        );
         await app.tapKey('transfer-manager-details-$id');
         await app.tapKey('transfer-manager-details-save-$id');
         await app.tap(
@@ -1023,7 +1027,7 @@ void main() {
       await app.openFromRoster('s1', cwd: '/work/studio');
       await app.tapKey('session-detail-view-menu');
       await app.tapKey('session-detail-view-item-files');
-      await app.tapKey('session-detail-files-download-审阅意见.md');
+      await app.fileAction('审阅意见.md', 'download');
       await _nativeUntil(
         app,
         () => app.container

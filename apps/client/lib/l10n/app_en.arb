@@ -2539,11 +2539,11 @@
   "sessionTerminalNone": "No terminal is open or behind.",
   "sessionTerminalUnknown": "The terminal connection could not be confirmed.",
   "sessionFilesProduced": "Produced by agent",
-  "sessionFilesProducedEmpty": "Files created by the agent will appear here.",
   "sessionFilesBrowse": "Browse workspace",
   "sessionFilesAttachToBrowse": "Attach to this session before browsing files.",
   "sessionFilesTitle": "Files",
   "sessionFilesRefresh": "Refresh files",
+  "sessionFilesNarrow": "Find a name in this folder",
   "sessionFilesLoadingWorkspace": "Loading workspace…",
   "sessionFilesLoading": "Loading files…",
   "sessionFilesConnectBrowse": "Connect to the Server before browsing files.",
@@ -2585,25 +2585,10 @@
   "sessionFilesFailed": "Couldn't access these files. Check the Server connection and try again.",
   "sessionFilesEmptyDirectory": "This directory is empty.",
   "sessionFilesUnnamed": "(unnamed)",
-  "sessionFilesPreviewFile": "Preview file",
-  "sessionFilesDownloadFile": "Download file",
   "sessionFilesSymlinkHint": "A link to another file. Older servers can't open it.",
   "workspace": "Workspace",
-  "sessionFileTypeDirectory": "directory",
-  "sessionFileTypeFile": "file",
-  "sessionFileTypeSymlink": "symlink (cannot open)",
+  "sessionFileTypeSymlink": "link",
   "sessionFileTypeOther": "other",
-  "sessionFileMetadata": "{type} · {size}",
-  "@sessionFileMetadata": {
-    "placeholders": {
-      "type": {
-        "type": "String"
-      },
-      "size": {
-        "type": "String"
-      }
-    }
-  },
   "sessionTransfersCount": "Transfers ({count})",
   "@sessionTransfersCount": {
     "placeholders": {
@@ -2624,14 +2609,6 @@
     }
   },
   "mimeTypeLabel": "MIME",
-  "sessionArtifactsCount": "File artifacts ({count})",
-  "@sessionArtifactsCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "sessionArtifactUntitled": "(untitled artifact)",
   "sessionArtifactSentToYou": "Sent to you",
   "@sessionArtifactSentToYou": {
@@ -2640,14 +2617,6 @@
   "artifactKeyLabel": "Artifact",
   "hashLabel": "Hash",
   "sizeLabel": "Size",
-  "sessionArtifactSize": "Size: {size}",
-  "@sessionArtifactSize": {
-    "placeholders": {
-      "size": {
-        "type": "String"
-      }
-    }
-  },
   "copyLocalPath": "Copy local path",
   "preview": "Preview",
   "sessionArtifactNoActions": "No file actions are available.",

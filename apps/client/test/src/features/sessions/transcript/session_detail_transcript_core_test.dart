@@ -1855,9 +1855,12 @@ void main() {
         find.byKey(const Key('session-detail-tab-panel-files')),
         findsOneWidget,
       );
-      expect(find.text('Produced by agent'), findsOneWidget);
-      expect(find.text('Browse workspace'), findsOneWidget);
-      expect(find.text('Workspace'), findsOneWidget);
+      // Nothing produced, so nothing is said about it.
+      expect(find.text('Produced by agent'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('session-detail-files-breadcrumb-')),
+        findsOneWidget,
+      );
       expect(find.text('src'), findsOneWidget);
       expect(find.text('nested'), findsOneWidget);
       expect(find.text('notes.txt'), findsOneWidget);
@@ -1964,10 +1967,13 @@ void main() {
         );
 
         expect(find.text('main-session.html'), findsOneWidget);
-        expect(find.text('Download-only export'), findsOneWidget);
-        expect(find.text('Format: html'), findsOneWidget);
-        expect(find.text('Redaction: 3 secrets redacted'), findsOneWidget);
-        expect(find.text('Preview'), findsNothing);
+        expect(
+          find.textContaining(
+            'Download-only export · Format: html · '
+            'Redaction: 3 secrets redacted',
+          ),
+          findsOneWidget,
+        );
       },
     );
 

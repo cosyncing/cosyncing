@@ -1,14 +1,5 @@
 part of 'session_detail_page.dart';
 
-/// Section heading inside a sub-view.
-///
-/// `titleSmall` w600 per `output/UI-design/session-topbar/spec.md` §7. These
-/// were `titleMedium` (16px), two steps above the `bodySmall` rows underneath
-/// them, which is what made the Files view read as a different app from the
-/// strip and the ⋮ menu.
-TextStyle? _sectionHeadingStyle(ThemeData theme) =>
-    theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600);
-
 class _TerminalPanel extends StatefulWidget {
   const _TerminalPanel({required this.messages, super.key});
 
@@ -122,10 +113,14 @@ class _FilesPanel extends ConsumerStatefulWidget {
     required this.onPreviewFile,
     required this.onDownloadFile,
     this.showInlinePreview = true,
+    this.narrowing,
     super.key,
   });
 
   final bool showInlinePreview;
+
+  /// Whether the field that narrows the folder by name is open.
+  final ValueNotifier<bool>? narrowing;
   final SessionDetailKey sessionKey;
 
   /// Owning session as `tool · title`, for the file viewer's owner meta.
@@ -275,24 +270,16 @@ class _FilesPanelState extends ConsumerState<_FilesPanel> {
       );
     }
 
+    final produced =
+        widget.descriptors.isNotEmpty || widget.transfers.isNotEmpty;
     return ListView(
       key: const Key('session-detail-files-list'),
       children: [
-        Text(
-          l10n.sessionFilesProduced,
-          key: const Key('session-detail-files-produced-heading'),
-          style: _sectionHeadingStyle(theme),
-        ),
-        const SizedBox(height: 8),
-        if (widget.descriptors.isEmpty && widget.transfers.isEmpty)
-          SelectableText(
-            l10n.sessionFilesProducedEmpty,
-            key: const Key('session-detail-files-produced-empty'),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          )
-        else ...[
+        if (produced) ...[
+          _FilesHeading(
+            l10n.sessionFilesProduced,
+            key: const Key('session-detail-files-produced-heading'),
+          ),
           if (widget.descriptors.isNotEmpty)
             _ArtifactSurface(
               descriptors: widget.descriptors,
@@ -302,36 +289,29 @@ class _FilesPanelState extends ConsumerState<_FilesPanel> {
               onDownloadArtifact: widget.onDownloadArtifact,
               onPreviewArtifact: widget.onPreviewArtifact,
             ),
-          if (widget.descriptors.isNotEmpty && widget.transfers.isNotEmpty)
-            const SizedBox(height: 12),
           if (widget.transfers.isNotEmpty)
             _ArtifactTransferSurface(
               transfers: widget.transfers,
               onRetryTransfer: widget.onRetryTransfer,
               onCancelTransfer: widget.onCancelTransfer,
             ),
+          const SizedBox(height: 16),
         ],
-        const SizedBox(height: 24),
-        Text(
-          l10n.sessionFilesBrowse,
-          key: const Key('session-detail-files-browse-heading'),
-          style: _sectionHeadingStyle(theme),
-        ),
-        const SizedBox(height: 8),
         // The closed gate is stated exactly ONCE, here, where a reader who
         // noticed the transcript's paths are not links would come looking.
         // Never on a mention, never as a dialog, never per tap.
         if (_sessionFileLinksOffMessage(l10n, state?.gate)
-            case final String message) ...[
-          Text(
-            message,
-            key: const Key('session-detail-files-links-off'),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+            case final String message)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              message,
+              key: const Key('session-detail-files-links-off'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: context.tokens.textSecondary,
+              ),
             ),
           ),
-          const SizedBox(height: 8),
-        ],
         // Governed by docs/architecture/client-ui.md:
         // Files is read-only session work state, not raw broker endpoint UI.
         if (state == null)
@@ -342,6 +322,18 @@ class _FilesPanelState extends ConsumerState<_FilesPanel> {
         else
           _SessionFilesSurface(
             state: state,
+            root:
+                ref
+                    .watch(
+                      sessionDetailControllerProvider(
+                        widget.sessionKey,
+                      ).select((state) => state.sessionInfo?.cwd),
+                    )
+                    ?.split(RegExp(r'[\\/]'))
+                    .where((part) => part.isNotEmpty)
+                    .lastOrNull ??
+                l10n.workspace,
+            narrowing: widget.narrowing,
             onRefresh: () => _loadPath(state.currentPath),
             onOpenPath: _loadPath,
             onOpenEntry: (entry) {
@@ -351,7 +343,6 @@ class _FilesPanelState extends ConsumerState<_FilesPanel> {
                 unawaited(widget.onPreviewFile(entry));
               }
             },
-            onPreviewFile: widget.onPreviewFile,
             onDownloadFile: widget.onDownloadFile,
             onOpenWithFile: kIsWeb ? null : _openWith,
           ),
@@ -375,96 +366,241 @@ class _FilesPanelState extends ConsumerState<_FilesPanel> {
   }
 }
 
+/// The folder a session works in: where it is, and what is in it.
 class _SessionFilesSurface extends StatelessWidget {
   const _SessionFilesSurface({
     required this.state,
+    required this.root,
     required this.onRefresh,
     required this.onOpenPath,
     required this.onOpenEntry,
-    required this.onPreviewFile,
     required this.onDownloadFile,
+    this.narrowing,
     this.onOpenWithFile,
   });
 
   final SessionFileBrowserState state;
+
+  /// Names the folder the session works in.
+  final String root;
+  final ValueNotifier<bool>? narrowing;
   final VoidCallback onRefresh;
   final void Function(String path) onOpenPath;
   final void Function(FsDirEntry entry) onOpenEntry;
-  final Future<void> Function(FsDirEntry entry) onPreviewFile;
   final Future<void> Function(FsDirEntry entry) onDownloadFile;
   final Future<void> Function(FsDirEntry entry)? onOpenWithFile;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
-    return Card(
+    return Column(
       key: const Key('session-detail-files-surface'),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                const Icon(Icons.folder_open_outlined),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    l10n.sessionFilesTitle,
-                    style: _sectionHeadingStyle(theme),
-                  ),
-                ),
-                IconButton(
-                  key: const Key('session-detail-files-refresh'),
-                  tooltip: l10n.sessionFilesRefresh,
-                  onPressed: onRefresh,
-                  icon: const Icon(Icons.refresh),
-                ),
-              ],
+            Expanded(
+              child: _SessionFileBreadcrumbs(
+                root: root,
+                breadcrumbs: state.breadcrumbs,
+                onOpenPath: onOpenPath,
+              ),
             ),
-            const SizedBox(height: 8),
-            _SessionFileBreadcrumbs(
-              breadcrumbs: state.breadcrumbs,
-              onOpenPath: onOpenPath,
+            IconButton(
+              key: const Key('session-detail-files-refresh'),
+              tooltip: l10n.sessionFilesRefresh,
+              onPressed: onRefresh,
+              visualDensity: VisualDensity.compact,
+              icon: StrokeIcon(
+                StrokeGlyph.refresh,
+                size: 16,
+                color: context.tokens.textSecondary,
+              ),
             ),
-            if (state.phase == SessionFileBrowserPhase.ready &&
-                state.notice != null) ...[
-              const SizedBox(height: 8),
-              _SessionFilesMessageBanner(
-                message: _sessionFileBrowserNotice(l10n, state),
-              ),
-            ],
-            const SizedBox(height: 12),
-            switch (state.phase) {
-              SessionFileBrowserPhase.idle ||
-              SessionFileBrowserPhase.loading ||
-              SessionFileBrowserPhase.previewing => _SessionFilesStatus(
-                key: const Key('session-detail-files-loading-state'),
-                icon: Icons.hourglass_empty,
-                message: _sessionFileBrowserNotice(l10n, state),
-              ),
-              SessionFileBrowserPhase.remoteDisabled => _SessionFilesStatus(
-                key: const Key('session-detail-files-remote-disabled-state'),
-                icon: Icons.lock_outline,
-                message: _sessionFileBrowserNotice(l10n, state),
-                technicalDetail: state.technicalDetail,
-              ),
-              SessionFileBrowserPhase.error => _SessionFilesStatus(
-                key: const Key('session-detail-files-error-state'),
-                icon: Icons.error_outline,
-                message: _sessionFileBrowserNotice(l10n, state),
-                technicalDetail: state.technicalDetail,
-              ),
-              SessionFileBrowserPhase.ready => _SessionFilesEntries(
-                entries: state.groupedEntries,
-                onOpenEntry: onOpenEntry,
-                onPreviewFile: onPreviewFile,
-                onDownloadFile: onDownloadFile,
-                onOpenWithFile: onOpenWithFile,
-              ),
-            },
           ],
+        ),
+        if (state.phase == SessionFileBrowserPhase.ready &&
+            state.notice != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _SessionFilesMessageBanner(
+              message: _sessionFileBrowserNotice(l10n, state),
+            ),
+          ),
+        switch (state.phase) {
+          SessionFileBrowserPhase.idle ||
+          SessionFileBrowserPhase.loading ||
+          SessionFileBrowserPhase.previewing => _SessionFilesStatus(
+            key: const Key('session-detail-files-loading-state'),
+            icon: Icons.hourglass_empty,
+            message: _sessionFileBrowserNotice(l10n, state),
+          ),
+          SessionFileBrowserPhase.remoteDisabled => _SessionFilesStatus(
+            key: const Key('session-detail-files-remote-disabled-state'),
+            icon: Icons.lock_outline,
+            message: _sessionFileBrowserNotice(l10n, state),
+            technicalDetail: state.technicalDetail,
+          ),
+          SessionFileBrowserPhase.error => _SessionFilesStatus(
+            key: const Key('session-detail-files-error-state'),
+            icon: Icons.error_outline,
+            message: _sessionFileBrowserNotice(l10n, state),
+            technicalDetail: state.technicalDetail,
+          ),
+          SessionFileBrowserPhase.ready => _SessionFilesEntries(
+            // Another folder starts with all of its names again.
+            key: ValueKey(state.currentPath),
+            entries: state.groupedEntries,
+            narrowing: narrowing,
+            onOpenEntry: onOpenEntry,
+            onDownloadFile: onDownloadFile,
+            onOpenWithFile: onOpenWithFile,
+          ),
+        },
+      ],
+    );
+  }
+}
+
+/// The name of one part of the files page.
+class _FilesHeading extends StatelessWidget {
+  const _FilesHeading(this.label, {super.key});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 4, bottom: 4),
+    child: Semantics(
+      header: true,
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+          color: context.tokens.textSecondary,
+        ),
+      ),
+    ),
+  );
+}
+
+/// One file or folder: a tap opens it, a hold or the other mouse button shows
+/// what else can be done with it.
+class _FileRow extends StatelessWidget {
+  const _FileRow({
+    required this.glyph,
+    required this.name,
+    required this.onTap,
+    this.nameKey,
+    this.where,
+    this.size,
+    this.note,
+    this.noteIsError = false,
+    this.hint,
+    this.actions = const [],
+    super.key,
+  });
+
+  final StrokeGlyph glyph;
+  final String name;
+  final Key? nameKey;
+
+  /// The whole path, which stands above its menu.
+  final String? where;
+
+  /// What stands at the end, mostly how large it is.
+  final String? size;
+
+  /// A second line, such as what is happening to it.
+  final String? note;
+  final bool noteIsError;
+
+  /// Explains [size] where that is a word.
+  final String? hint;
+  final VoidCallback? onTap;
+  final List<MenuAction> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final theme = Theme.of(context).textTheme;
+    void menu([Offset? pointer]) => unawaited(
+      showActionMenu(
+        context,
+        pointer: pointer,
+        heading: MenuHeading(
+          title: name,
+          detail: where == name ? null : where,
+          detailInPopup: true,
+          leading: StrokeIcon(glyph),
+        ),
+        actions: actions,
+      ),
+    );
+    final end = size == null
+        ? null
+        : Text(
+            size!,
+            style: theme.labelSmall?.copyWith(color: tokens.textTertiary),
+          );
+    return MergeSemantics(
+      child: Semantics(
+        button: onTap != null,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(tokens.radiusSm),
+          onTap: onTap,
+          onLongPress: actions.isEmpty ? null : menu,
+          onSecondaryTapUp: actions.isEmpty
+              ? null
+              : (details) => menu(details.globalPosition),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: usesTouchSizes(context) ? 46 : 36,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  StrokeIcon(
+                    glyph,
+                    color: onTap == null
+                        ? tokens.textTertiary
+                        : tokens.textSecondary,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          key: nameKey,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.bodyMedium,
+                        ),
+                        if (note case final note?)
+                          Text(
+                            note,
+                            style: theme.bodySmall?.copyWith(
+                              color: noteIsError
+                                  ? Theme.of(context).colorScheme.error
+                                  : tokens.textSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (end != null) ...[
+                    const SizedBox(width: 12),
+                    if (hint case final hint?)
+                      Tooltip(message: hint, child: end)
+                    else
+                      end,
+                  ],
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -551,36 +687,49 @@ String _sessionFileBrowserNotice(
   };
 }
 
+/// Where the shown folder is. Each part leads there.
 class _SessionFileBreadcrumbs extends StatelessWidget {
   const _SessionFileBreadcrumbs({
+    required this.root,
     required this.breadcrumbs,
     required this.onOpenPath,
   });
 
+  final String root;
   final List<SessionFileBreadcrumb> breadcrumbs;
   final void Function(String path) onOpenPath;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
+    final tokens = context.tokens;
+    final style = Theme.of(context).textTheme.bodySmall;
     return Wrap(
       key: const Key('session-detail-files-breadcrumbs'),
-      spacing: 4,
-      runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        for (var index = 0; index < breadcrumbs.length; index++) ...[
-          if (index > 0) const Icon(Icons.chevron_right, size: 16),
+        for (final (index, crumb) in breadcrumbs.indexed) ...[
+          if (index > 0)
+            Text('/', style: style?.copyWith(color: tokens.textTertiary)),
           TextButton(
-            key: ValueKey(
-              'session-detail-files-breadcrumb-${breadcrumbs[index].path}',
+            key: ValueKey('session-detail-files-breadcrumb-${crumb.path}'),
+            style: TextButton.styleFrom(
+              foregroundColor: index == breadcrumbs.length - 1
+                  ? tokens.textPrimary
+                  : tokens.textSecondary,
+              textStyle: style?.copyWith(
+                fontWeight: index == breadcrumbs.length - 1
+                    ? FontWeight.w600
+                    : null,
+              ),
+              padding: EdgeInsetsDirectional.only(
+                start: index == 0 ? 0 : 6,
+                end: 6,
+              ),
+              minimumSize: Size(0, usesTouchSizes(context) ? 40 : 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            onPressed: () => onOpenPath(breadcrumbs[index].path),
-            child: Text(
-              breadcrumbs[index].path.isEmpty
-                  ? l10n.workspace
-                  : breadcrumbs[index].label,
-            ),
+            onPressed: () => onOpenPath(crumb.path),
+            child: Text(crumb.path.isEmpty ? root : crumb.label),
           ),
         ],
       ],
@@ -588,115 +737,126 @@ class _SessionFileBreadcrumbs extends StatelessWidget {
   }
 }
 
-class _SessionFilesEntries extends StatelessWidget {
+class _SessionFilesEntries extends StatefulWidget {
   const _SessionFilesEntries({
     required this.entries,
     required this.onOpenEntry,
-    required this.onPreviewFile,
     required this.onDownloadFile,
+    this.narrowing,
     this.onOpenWithFile,
+    super.key,
   });
 
   final List<FsDirEntry> entries;
+  final ValueNotifier<bool>? narrowing;
   final void Function(FsDirEntry entry) onOpenEntry;
-  final Future<void> Function(FsDirEntry entry) onPreviewFile;
   final Future<void> Function(FsDirEntry entry) onDownloadFile;
   final Future<void> Function(FsDirEntry entry)? onOpenWithFile;
 
   @override
+  State<_SessionFilesEntries> createState() => _SessionFilesEntriesState();
+}
+
+class _SessionFilesEntriesState extends State<_SessionFilesEntries> {
+  final TextEditingController _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    if (entries.isEmpty) {
+    if (widget.entries.isEmpty) {
       return _SessionFilesStatus(
         key: const Key('session-detail-files-empty-state'),
         icon: Icons.folder_off_outlined,
         message: l10n.sessionFilesEmptyDirectory,
       );
     }
-
-    return Column(
-      key: const Key('session-detail-files-entries'),
-      children: [
-        for (final entry in entries)
-          _SessionFileEntryRow(
-            key: ValueKey('session-detail-files-entry-${entry.path}'),
-            entry: entry,
-            onOpenEntry: onOpenEntry,
-            onPreviewFile: onPreviewFile,
-            onDownloadFile: onDownloadFile,
-            onOpenWithFile: onOpenWithFile,
-          ),
-      ],
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.narrowing, _name]),
+      builder: (context, _) {
+        final narrowing = widget.narrowing?.value ?? false;
+        final wanted = narrowing ? _name.text.trim().toLowerCase() : '';
+        final entries = [
+          for (final entry in widget.entries)
+            if (entry.name.toLowerCase().contains(wanted)) entry,
+        ];
+        return Column(
+          key: const Key('session-detail-files-entries'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (narrowing)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: TextField(
+                  key: const Key('session-detail-files-narrow'),
+                  controller: _name,
+                  autofocus: true,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: l10n.sessionFilesNarrow,
+                  ),
+                ),
+              ),
+            if (entries.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Text(
+                  l10n.fileFindNone,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.tokens.textSecondary,
+                  ),
+                ),
+              ),
+            for (final entry in entries) _row(l10n, entry),
+          ],
+        );
+      },
     );
   }
-}
 
-class _SessionFileEntryRow extends StatelessWidget {
-  const _SessionFileEntryRow({
-    required this.entry,
-    required this.onOpenEntry,
-    required this.onPreviewFile,
-    required this.onDownloadFile,
-    this.onOpenWithFile,
-    super.key,
-  });
-
-  final FsDirEntry entry;
-  final void Function(FsDirEntry entry) onOpenEntry;
-  final Future<void> Function(FsDirEntry entry) onPreviewFile;
-  final Future<void> Function(FsDirEntry entry) onDownloadFile;
-  final Future<void> Function(FsDirEntry entry)? onOpenWithFile;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final isDirectory = entry.type == 'directory';
-    final isFile = entry.type == 'file';
-    final isSymlink = entry.type == 'symlink';
-    return ListTile(
+  Widget _row(AppLocalizations l10n, FsDirEntry entry) {
+    final folder = entry.type == 'directory';
+    final file = entry.type == 'file';
+    final link = entry.type == 'symlink';
+    return _FileRow(
       key: ValueKey('session-detail-files-row-${entry.path}'),
-      leading: Icon(_iconForSessionFileEntry(entry)),
-      title: Text(
-        entry.name.isEmpty ? l10n.sessionFilesUnnamed : entry.name,
-        key: ValueKey('session-detail-files-name-${entry.path}'),
-      ),
-      subtitle: SelectableText(_sessionFileEntrySubtitle(l10n, entry)),
-      onTap: isDirectory || isFile || isSymlink
-          ? () => onOpenEntry(entry)
-          : null,
-      trailing: isFile
-          ? Wrap(
-              spacing: 4,
-              children: [
-                if (onOpenWithFile != null)
-                  IconButton(
-                    key: ValueKey(
-                      'session-detail-files-open-with-${entry.path}',
-                    ),
-                    tooltip: l10n.fileOpenWith,
-                    icon: const Icon(Icons.open_in_new),
-                    onPressed: () => onOpenWithFile!(entry),
-                  ),
-                IconButton(
-                  key: ValueKey('session-detail-files-preview-${entry.path}'),
-                  tooltip: l10n.sessionFilesPreviewFile,
-                  icon: const Icon(Icons.visibility_outlined),
-                  onPressed: () => onPreviewFile(entry),
-                ),
-                IconButton(
-                  key: ValueKey('session-detail-files-download-${entry.path}'),
-                  tooltip: l10n.sessionFilesDownloadFile,
-                  icon: const Icon(Icons.download_outlined),
-                  onPressed: () => onDownloadFile(entry),
-                ),
-              ],
-            )
-          : isSymlink
-          ? Tooltip(
-              message: l10n.sessionFilesSymlinkHint,
-              child: const Icon(Icons.link_outlined),
-            )
-          : null,
+      nameKey: ValueKey('session-detail-files-name-${entry.path}'),
+      glyph: folder ? StrokeGlyph.folder : StrokeGlyph.file,
+      name: entry.name.isEmpty ? l10n.sessionFilesUnnamed : entry.name,
+      where: entry.path,
+      size: folder
+          ? null
+          : file
+          ? formatFileSize(l10n, entry.size)
+          : link
+          ? l10n.sessionFileTypeSymlink
+          : l10n.sessionFileTypeOther,
+      hint: link ? l10n.sessionFilesSymlinkHint : null,
+      onTap: folder || file || link ? () => widget.onOpenEntry(entry) : null,
+      actions: [
+        if (file) ...[
+          MenuAction(
+            key: const Key('session-detail-files-download'),
+            glyph: StrokeGlyph.download,
+            label: l10n.download,
+            onSelected: () => unawaited(widget.onDownloadFile(entry)),
+          ),
+          if (widget.onOpenWithFile case final openWith?)
+            MenuAction(
+              key: const Key('session-detail-files-open-with'),
+              glyph: StrokeGlyph.open,
+              label: l10n.fileOpenWith,
+              onSelected: () => unawaited(openWith(entry)),
+            ),
+        ],
+      ],
     );
   }
 }
@@ -730,25 +890,6 @@ class _SessionFilesStatus extends StatelessWidget {
       ),
     );
   }
-}
-
-IconData _iconForSessionFileEntry(FsDirEntry entry) {
-  return switch (entry.type) {
-    'directory' => Icons.folder_outlined,
-    'file' => Icons.insert_drive_file_outlined,
-    'symlink' => Icons.link_outlined,
-    _ => Icons.help_outline,
-  };
-}
-
-String _sessionFileEntrySubtitle(AppLocalizations l10n, FsDirEntry entry) {
-  final type = switch (entry.type) {
-    'directory' => l10n.sessionFileTypeDirectory,
-    'file' => l10n.sessionFileTypeFile,
-    'symlink' => l10n.sessionFileTypeSymlink,
-    _ => l10n.sessionFileTypeOther,
-  };
-  return l10n.sessionFileMetadata(type, formatFileSize(l10n, entry.size));
 }
 
 class _DebugPanel extends StatelessWidget {

@@ -809,9 +809,8 @@ void main() {
           tester,
           'session-detail-tab-artifacts',
         );
-        final artifactSurface = find.widgetWithText(
-          Card,
-          'File artifacts (6)',
+        final artifactSurface = find.byKey(
+          const Key('session-detail-artifact-surface'),
         );
         expect(artifactSurface, findsOneWidget);
         expect(

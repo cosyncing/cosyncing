@@ -93,13 +93,19 @@ class _SessionTopStrip extends StatelessWidget {
     required this.files,
     required this.onChanges,
     this.onFind,
+    this.findLabel,
     this.onParent,
     this.restoringDrive = false,
     this.viewLabel,
     this.onBack,
     this.onPopRoute,
     this.hole,
+    this.file,
   });
+
+  /// The parts of the open file this bar stands above. The state of the
+  /// session has no place beside them.
+  final ValueListenable<FileViewerBarParts?>? file;
 
   /// The camera hole in this row, when it stands at the top of a full screen.
   final Rect? hole;
@@ -132,10 +138,13 @@ class _SessionTopStrip extends StatelessWidget {
   final Widget files;
 
   /// Shows what the session changed.
-  final VoidCallback onChanges;
+  final VoidCallback? onChanges;
 
   /// Finds text in the conversation; null where there is none to search.
   final VoidCallback? onFind;
+
+  /// What [onFind] looks through, where that is not the conversation.
+  final String? findLabel;
 
   /// Name of the active sub-view. Null on Chat, where the title slot is the
   /// session title instead.
@@ -283,24 +292,48 @@ class _SessionTopStrip extends StatelessWidget {
                   ),
           ),
         ];
-        final views = [
+        final views = <Widget>[
           if (room)
             if (onFind case final onFind?)
               view(
                 'session-detail-find',
-                l10n.sessionFind,
+                findLabel ?? l10n.sessionFind,
                 StrokeGlyph.search,
                 onFind,
               ),
           if (room)
-            view(
-              'session-detail-changes',
-              l10n.sessionViewChanges,
-              StrokeGlyph.changes,
-              onChanges,
-            ),
-          files,
-          menu,
+            if (onChanges case final onChanges?)
+              view(
+                'session-detail-changes',
+                l10n.sessionViewChanges,
+                StrokeGlyph.changes,
+                onChanges,
+              ),
+          if (file case final file?)
+            ValueListenableBuilder(
+              valueListenable: file,
+              builder: (context, last, _) {
+                final parts = last?.owner.mounted ?? false ? last : null;
+                // Two faces take as much room as two buttons.
+                final all = parts?.faces == null || !middle || after >= 200;
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (parts?.faces case final faces?) ...[
+                      faces,
+                      const SizedBox(width: 2),
+                    ],
+                    if (all) ?parts?.find,
+                    files,
+                    ?parts?.menu(withFind: !all),
+                  ],
+                );
+              },
+            )
+          else ...[
+            files,
+            menu,
+          ],
         ];
         return ConstrainedBox(
           key: const Key('session-detail-top-strip'),
@@ -335,26 +368,29 @@ class _SessionTopStrip extends StatelessWidget {
                   : [
                       ...name,
                       const SizedBox(width: 8),
-                      // Not a loose Flexible beside the name: Flex would keep
-                      // half the free width for these few words. The cap ends
-                      // long ones in dots at a large text size.
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: math.min(240, constraints.maxWidth * .45),
-                        ),
-                        child: KeyedSubtree(
-                          key: const Key('session-detail-bottom-status-button'),
-                          child: _StatusChipButton(
-                            control: control,
-                            status: status,
-                            freshness: freshness,
-                            badgeLabel: badgeLabel,
-                            onTap: onStatusTap,
-                            restoringDrive: restoringDrive,
-                            roomy: constraints.maxWidth >= 480,
+                      if (file == null)
+                        // Not a loose Flexible beside the name: Flex would keep
+                        // half the free width for these few words. The cap ends
+                        // long ones in dots at a large text size.
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: math.min(240, constraints.maxWidth * .45),
+                          ),
+                          child: KeyedSubtree(
+                            key: const Key(
+                              'session-detail-bottom-status-button',
+                            ),
+                            child: _StatusChipButton(
+                              control: control,
+                              status: status,
+                              freshness: freshness,
+                              badgeLabel: badgeLabel,
+                              onTap: onStatusTap,
+                              restoringDrive: restoringDrive,
+                              roomy: constraints.maxWidth >= 480,
+                            ),
                           ),
                         ),
-                      ),
                       ...views,
                     ],
             ),

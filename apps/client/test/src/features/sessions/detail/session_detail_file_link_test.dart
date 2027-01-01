@@ -152,9 +152,11 @@ void main() {
           closeTo(anchoredOffset, 2),
         );
         // Ordinary browser opening restores the explicit rendered preference.
+        await tester.tap(find.byKey(const Key('session-detail-view-back')));
+        await tester.pumpAndSettle();
         await openSessionDetailTestTab(tester, 'session-detail-tab-files');
         await tester.tap(
-          find.byKey(const Key('session-detail-files-preview-lib/a.md')),
+          find.byKey(const Key('session-detail-files-row-lib/a.md')),
         );
         await tester.pumpAndSettle();
         expect(

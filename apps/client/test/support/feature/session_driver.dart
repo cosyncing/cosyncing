@@ -73,6 +73,25 @@ extension SessionDriver on AppDriver {
     }
   }
 
+  /// Closes the open file, from its own bar or, on a phone, from its menu.
+  Future<void> closeFile() async {
+    if (find.byKey(const Key('file-viewer-close')).evaluate().isNotEmpty) {
+      return tapKey('file-viewer-close');
+    }
+    await tapKey('file-viewer-more');
+    await tapKey('file-viewer-menu-close');
+  }
+
+  /// Holds the file at [path] in the folder and picks [action]: `download` or
+  /// `open-with`.
+  Future<void> fileAction(String path, String action) async {
+    final row = find.byKey(ValueKey('session-detail-files-row-$path'));
+    await reveal(row);
+    await tester.longPress(row);
+    await settle();
+    await tapKey('session-detail-files-$action');
+  }
+
   /// Types [text] into the composer and presses Send.
   Future<void> send(String text) async {
     await enterText(find.byKey(const Key('session-detail-prompt-input')), text);

@@ -62,12 +62,13 @@ async function view(name: string) {
   await page.getByRole('switch', { name: 'Hide tool calls', exact: true }).waitFor();
   await page.getByRole('button', { name, exact: true }).last().click();
 }
-async function preview(name: string) {
-  const index = ['clip.webm', 'document.pdf', 'picture.png', 'report.txt'].indexOf(name);
-  await page.getByRole('button', { name: 'Preview file', exact: true }).nth(index).click();
-}
+const folderFile = (name: string) =>
+  page.getByRole('button', { name: new RegExp(`^${name.replaceAll('.', '\\.')}(?:\\s+[\\d.,]+ (?:bytes?|[KMG]B))?$`) }).last();
+async function preview(name: string) { await folderFile(name).click(); }
 async function close() {
   const before = released.length;
+  // On a phone the document's own menu closes it.
+  if (page.viewportSize()!.width < 840) await page.getByRole('button', { name: 'More file actions', exact: true }).click();
   await page.getByRole('button', { name: 'Close', exact: true }).last().click();
   await page.waitForFunction(() => !document.querySelector('video'));
   await eventually(() => released.length > before, { what: 'preview close revocation request' });
@@ -150,7 +151,7 @@ try {
     await page.getByRole('button', { name: 'Media review peer', exact: false }).first().click();
     await page.getByText('Media review peer transcript ready', { exact: true }).first().waitFor();
     await page.locator('[role="group"][aria-label="Media review owner"]').first().click();
-    await view('Files'); await page.getByRole('button', { name: 'Preview file', exact: true }).nth(3).waitFor();
+    await view('Files'); await folderFile('report.txt').waitFor();
     if (urls.length) throw new Error('Navigation/listing loaded media');
     await screenshot('desktop-files');
   });

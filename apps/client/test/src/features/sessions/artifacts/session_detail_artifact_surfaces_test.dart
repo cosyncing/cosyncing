@@ -35,6 +35,20 @@ import '../../../../support/in_memory_session_display_preferences_store.dart';
 import '../../../../support/in_memory_session_live_state_view_store.dart';
 import '../../../../support/session_detail_page_test_harness.dart';
 
+/// Holds a produced file, which shows what can be done with it.
+Future<void> _holdFile(WidgetTester tester, String name) async {
+  await tester.longPress(
+    find.byKey(ValueKey('session-detail-artifact-summary-item-0-$name')),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// Picks [action] of the file held before.
+Future<void> _pick(WidgetTester tester, String action) async {
+  await tester.tap(find.byKey(Key('session-detail-artifact-$action')));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   group('SessionDetailPage artifact surfaces', () {
     for (final themeCase in <({String name, ThemeData theme})>[
@@ -289,11 +303,8 @@ void main() {
         expect(terminalSummaryOutput.style?.fontFamily, 'monospace');
 
         await openSessionDetailTestTab(tester, 'session-detail-tab-artifacts');
-        expect(find.widgetWithText(Card, 'File artifacts (2)'), findsOneWidget);
         expect(find.text('live.txt'), findsOneWidget);
-        expect(find.text('/tmp/live.txt'), findsOneWidget);
         expect(find.text('history.md'), findsOneWidget);
-        expect(find.text('/tmp/history.md'), findsOneWidget);
       },
     );
 
@@ -330,7 +341,7 @@ void main() {
         });
 
         await openSessionDetailTestTab(tester, 'session-detail-tab-artifacts');
-        expect(find.text('Produced by agent'), findsOneWidget);
+        expect(find.text('Produced by agent'), findsNothing);
         expect(
           find.byKey(const Key('session-detail-artifact-surface')),
           findsNothing,
@@ -425,7 +436,9 @@ void main() {
         );
 
         await openSessionDetailTestTab(tester, 'session-detail-tab-artifacts');
-        final artifactSurface = find.widgetWithText(Card, 'File artifacts (1)');
+        final artifactSurface = find.byKey(
+          const Key('session-detail-artifact-surface'),
+        );
         expect(artifactSurface, findsOneWidget);
         expect(
           find.descendant(
@@ -444,68 +457,61 @@ void main() {
       },
     );
 
-    testWidgets('shows artifact action buttons only for downloadable and'
-        ' previewable items', (tester) async {
-      await tester.pumpWidget(
-        buildSessionDetailTestPage(
-          events: [
-            const MessageWireEvent(
-              seq: 1,
-              message: AgentMessage(
-                type: AgentMessageType.fileArtifact,
-                id: 'artifact-fetch-preview',
-                raw: {
-                  'type': 'file-artifact',
-                  'name': 'artifact-preview.html',
-                  'path': '/tmp/artifact-preview.html',
-                  'mimeType': 'text/html',
-                  'size': 64,
-                  'fetchUrl':
-                      'https://cdn.example.net/api/sessions/opencode/session-1'
-                      '/artifact/ref-1',
-                },
+    testWidgets(
+      'a produced file opens on a tap and downloads from its menu',
+      (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          buildSessionDetailTestPage(
+            events: [
+              const MessageWireEvent(
+                seq: 1,
+                message: AgentMessage(
+                  type: AgentMessageType.fileArtifact,
+                  id: 'artifact-fetch-preview',
+                  raw: {
+                    'type': 'file-artifact',
+                    'name': 'artifact-preview.html',
+                    'path': '/tmp/artifact-preview.html',
+                    'mimeType': 'text/html',
+                    'size': 64,
+                    'fetchUrl':
+                        'https://cdn.example.net/api/sessions/opencode/session-1'
+                        '/artifact/ref-1',
+                  },
+                ),
               ),
-            ),
-          ],
-        ),
-      );
-      await tester.pumpAndSettle();
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      await openSessionDetailTestTab(tester, 'session-detail-tab-artifacts');
+        await openSessionDetailTestTab(tester, 'session-detail-tab-artifacts');
 
-      final artifactSurface = find.widgetWithText(Card, 'File artifacts (1)');
-      const downloadButtonKey = Key(
-        'session-detail-artifact-action-download-0-artifact-preview.html',
-      );
-      const previewButtonKey = Key(
-        'session-detail-artifact-action-preview-0-artifact-preview.html',
-      );
-
-      final downloadButton = tester.widget<OutlinedButton>(
-        find.byKey(downloadButtonKey),
-      );
-      final previewButton = tester.widget<OutlinedButton>(
-        find.byKey(previewButtonKey),
-      );
-
-      expect(downloadButton.onPressed, isNotNull);
-      expect(previewButton.onPressed, isNotNull);
-      expect(
-        find.descendant(
-          of: find.byKey(downloadButtonKey),
-          matching: find.text('Download'),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(previewButtonKey),
-          matching: find.text('Preview'),
-        ),
-        findsOneWidget,
-      );
-      expect(artifactSurface, findsOneWidget);
-    });
+        // A tap shows the file, a hold offers to download it.
+        final row = find.byKey(
+          const ValueKey(
+            'session-detail-artifact-summary-item-0-artifact-preview.html',
+          ),
+        );
+        expect(
+          find.descendant(of: row, matching: find.textContaining('64')),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<InkWell>(
+                find.descendant(of: row, matching: find.byType(InkWell)),
+              )
+              .onTap,
+          isNotNull,
+        );
+        await _holdFile(tester, 'artifact-preview.html');
+        expect(find.text('/tmp/artifact-preview.html'), findsOneWidget);
+        expect(find.text('Download'), findsOneWidget);
+      },
+    );
 
     testWidgets(
       'Chat file row exposes Download and saves exact reference',
@@ -750,26 +756,15 @@ void main() {
 
         await openSessionDetailTestTab(tester, 'session-detail-tab-artifacts');
 
-        const downloadButtonKey = Key(
-          'session-detail-artifact-action-download-0-transcript.html',
-        );
-        const previewButtonKey = Key(
-          'session-detail-artifact-action-preview-0-transcript.html',
-        );
-
-        final downloadButton = tester.widget<OutlinedButton>(
-          find.byKey(downloadButtonKey),
-        );
-
-        expect(find.text('Download-only export'), findsOneWidget);
-        expect(find.text('Format: html'), findsOneWidget);
         expect(
-          find.text('Redaction: Redacted user identifiers'),
+          find.text(
+            'Download-only export · Format: html · '
+            'Redaction: Redacted user identifiers · Expires: $expiryLabel',
+          ),
           findsOneWidget,
         );
-        expect(find.text('Expires: $expiryLabel'), findsOneWidget);
-        expect(downloadButton.onPressed, isNotNull);
-        expect(find.byKey(previewButtonKey), findsNothing);
+        await _holdFile(tester, 'transcript.html');
+        expect(find.text('Download'), findsOneWidget);
       },
     );
 
@@ -802,16 +797,9 @@ void main() {
 
         await openSessionDetailTestTab(tester, 'session-detail-tab-artifacts');
 
-        const previewButtonKey = Key(
-          'session-detail-artifact-action-preview-0-browser-preview.html',
-        );
-
-        final previewButton = tester.widget<OutlinedButton>(
-          find.byKey(previewButtonKey),
-        );
-
-        expect(find.text('Download'), findsOneWidget);
-        expect(previewButton.onPressed, isNotNull);
+        await tester.tap(find.text('browser-preview.html').last);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('file-viewer-pane')), findsOneWidget);
       },
     );
 
@@ -840,21 +828,8 @@ void main() {
 
       await openSessionDetailTestTab(tester, 'session-detail-tab-artifacts');
 
-      const downloadButtonKey = Key(
-        'session-detail-artifact-action-download-0-inline-snippet.txt',
-      );
-      final downloadButton = tester.widget<OutlinedButton>(
-        find.byKey(downloadButtonKey),
-      );
-
-      expect(downloadButton.onPressed, isNotNull);
-      expect(
-        find.descendant(
-          of: find.byKey(downloadButtonKey),
-          matching: find.text('Fetch embedded data'),
-        ),
-        findsOneWidget,
-      );
+      await _holdFile(tester, 'inline-snippet.txt');
+      expect(find.text('Fetch embedded data'), findsOneWidget);
     });
 
     testWidgets(
@@ -911,71 +886,19 @@ void main() {
 
         expect(
           find.byKey(
-            const Key(
-              'session-detail-artifact-local-copy-'
-              '0-artifact-local-match.html',
-            ),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(
-            const Key(
-              'session-detail-artifact-local-open-'
-              '0-artifact-local-match.html',
-            ),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(
-            const Key(
-              'session-detail-artifact-local-reveal-'
-              '0-artifact-local-match.html',
-            ),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(
-            const Key(
-              'session-detail-artifact-local-preview-'
-              '0-artifact-local-match.html',
-            ),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(
-            of: find.byKey(
-              const Key(
-                'session-detail-artifact-summary-item-0-'
-                'artifact-local-match.html',
-              ),
-            ),
-            matching: find.text(
-              'Saved: /tmp/exported/artifact-local-match.html',
-            ),
-          ),
-          findsOneWidget,
-        );
-
-        expect(
-          find.byKey(
             const Key('session-detail-transfer-copy-download-transfer-match'),
           ),
           findsOneWidget,
         );
 
-        await tester.tap(
-          find.byKey(
-            const Key(
-              'session-detail-artifact-local-open-'
-              '0-artifact-local-match.html',
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
+        await _holdFile(tester, 'artifact-local-match.html');
+        for (final action in ['copy', 'open', 'reveal', 'preview']) {
+          expect(
+            find.byKey(Key('session-detail-artifact-local-$action')),
+            findsOneWidget,
+          );
+        }
+        await _pick(tester, 'local-open');
         expect(fileOpener.openedPaths, [
           '/tmp/exported/artifact-local-match.html',
         ]);
@@ -1033,50 +956,11 @@ void main() {
 
         await openSessionDetailTestTab(tester, 'session-detail-tab-artifacts');
 
-        await tester.tap(
-          find.byKey(
-            const Key(
-              'session-detail-artifact-local-open-'
-              '0-artifact-path-preference.txt',
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
+        for (final action in ['open', 'reveal', 'preview']) {
+          await _holdFile(tester, 'artifact-path-preference.txt');
+          await _pick(tester, 'local-$action');
+        }
 
-        await tester.tap(
-          find.byKey(
-            const Key(
-              'session-detail-artifact-local-reveal-'
-              '0-artifact-path-preference.txt',
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        await tester.tap(
-          find.byKey(
-            const Key(
-              'session-detail-artifact-local-preview-'
-              '0-artifact-path-preference.txt',
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        expect(
-          find.descendant(
-            of: find.byKey(
-              const Key(
-                'session-detail-artifact-summary-item-0-'
-                'artifact-path-preference.txt',
-              ),
-            ),
-            matching: find.text(
-              'Saved: /tmp/exported/artifact-path-preference.txt',
-            ),
-          ),
-          findsOneWidget,
-        );
         expect(fileOpener.openedPaths, [
           '/tmp/exported/artifact-path-preference.txt',
         ]);
@@ -1149,36 +1033,10 @@ void main() {
 
         await openSessionDetailTestTab(tester, 'session-detail-tab-artifacts');
 
+        await _holdFile(tester, 'artifact-no-actions.txt');
+        expect(find.text('Download'), findsOneWidget);
         expect(
-          find.byKey(
-            const Key(
-              'session-detail-artifact-local-copy-0-artifact-no-actions.txt',
-            ),
-          ),
-          findsNothing,
-        );
-        expect(
-          find.byKey(
-            const Key(
-              'session-detail-artifact-local-open-0-artifact-no-actions.txt',
-            ),
-          ),
-          findsNothing,
-        );
-        expect(
-          find.byKey(
-            const Key(
-              'session-detail-artifact-local-reveal-0-artifact-no-actions.txt',
-            ),
-          ),
-          findsNothing,
-        );
-        expect(
-          find.byKey(
-            const Key(
-              'session-detail-artifact-local-preview-0-artifact-no-actions.txt',
-            ),
-          ),
+          find.byKey(const Key('session-detail-artifact-local-open')),
           findsNothing,
         );
       },
@@ -1240,14 +1098,8 @@ void main() {
 
         await openSessionDetailTestTab(tester, 'session-detail-tab-artifacts');
 
-        await tester.tap(
-          find.byKey(
-            const Key(
-              'session-detail-artifact-local-preview-0-artifact-preview.txt',
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
+        await _holdFile(tester, 'artifact-preview.txt');
+        await _pick(tester, 'local-preview');
 
         expect(find.text('Text preview: artifact-preview.txt'), findsOneWidget);
         expect(
@@ -1385,15 +1237,8 @@ void main() {
         ),
         findsOneWidget,
       );
-      await tester.longPressAt(
-        tester.getTopLeft(
-              find.byKey(
-                const Key('session-detail-artifact-summary-item-0-report.html'),
-              ),
-            ) +
-            const Offset(4, 4),
-      );
-      await tester.pumpAndSettle();
+      await _holdFile(tester, 'report.html');
+      await _pick(tester, 'action-details');
       expect(find.textContaining(blocked.message), findsOneWidget);
     });
 
