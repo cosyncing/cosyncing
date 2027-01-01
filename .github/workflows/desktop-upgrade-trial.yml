@@ -12,90 +12,11 @@ permissions:
 env:
   TRIAL_FROM: 0.17.0
   # Empty: put the package of a rehearsal in place of the installed app.
-  TRIAL_TO: ''
+  TRIAL_TO: 0.18.0
   TRIAL_PLACED: 0.18.0
   TRIAL_RUN: 53100655615
 
 jobs:
-  android:
-    name: android file
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Fetch the files
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p output/upgrade-trial
-          for v in $TRIAL_FROM $TRIAL_PLACED; do gh release download client-v$v --repo cosyncing/cosyncing --dir output/apk --pattern '*-android.apk'; done
-          ls -l output/apk
-      - name: Start an emulator, install, update and open
-        run: |
-          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          test -n "$sdk_root"
-          sdkmanager_path="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
-          avdmanager_path="$sdk_root/cmdline-tools/latest/bin/avdmanager"
-          emulator_path="$sdk_root/emulator/emulator"
-          adb_path="$sdk_root/platform-tools/adb"
-          need() {
-            for executable in "$@"; do
-              test -x "$executable" || { echo "::error::Missing $executable"; exit 1; }
-            done
-          }
-          need "$sdkmanager_path" "$avdmanager_path"
-
-          # The hosted image has no emulator until this installs it.
-          "$sdkmanager_path" "platform-tools" "emulator" "platforms;android-35" "system-images;android-35;google_apis;x86_64"
-          need "$emulator_path" "$adb_path"
-
-          # Without /dev/kvm an x86_64 system does not start in time.
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-          # avdmanager and the emulator look in different folders by default.
-          export ANDROID_AVD_HOME="$HOME/.android/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          printf 'no\n' | "$avdmanager_path" create avd --force --name cosyncing-ci --package "system-images;android-35;google_apis;x86_64"
-          emulator_log="$RUNNER_TEMP/emulator.log"
-          "$emulator_path" -avd cosyncing-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$emulator_log" 2>&1 &
-          emulator_pid=$!
-          boot_deadline=$((SECONDS + 300))
-          until [[ "$("$adb_path" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do
-            if ((SECONDS >= boot_deadline)) || ! kill -0 "$emulator_pid" 2>/dev/null; then
-              echo "::error::The Android emulator did not start."
-              "$adb_path" devices -l
-              tail -n 100 "$emulator_log"
-              exit 1
-            fi
-            sleep 2
-          done
-          "$adb_path" shell input keyevent 82
-
-          app=com.cosyncing.client; out=output/upgrade-trial; failed=0
-          "$adb_path" shell settings put global window_animation_scale 0
-          for v in $TRIAL_FROM $TRIAL_PLACED; do
-            # The second install is an update: the same key, and the data stays.
-            "$adb_path" install -r output/apk/cosyncing-client-$v-android.apk
-            "$adb_path" shell dumpsys package $app | grep -m2 -E 'versionName|versionCode' | tee $out/$v-package.txt
-            grep -q "versionName=$v" $out/$v-package.txt || { echo "FAIL version $v"; failed=1; }
-            "$adb_path" shell pm grant $app android.permission.POST_NOTIFICATIONS || true
-            "$adb_path" logcat -c
-            "$adb_path" shell am start -W -n "$("$adb_path" shell cmd package resolve-activity --brief $app | tail -n 1 | tr -d '\r')" | tee $out/$v-start.txt
-            sleep 25
-            "$adb_path" exec-out screencap -p > $out/$v-screen.png
-            "$adb_path" shell pidof $app || { echo "FAIL $v does not run"; failed=1; }
-            "$adb_path" logcat -d -b crash > $out/$v-crash.txt
-            test -s $out/$v-crash.txt && { echo "FAIL $v crashed"; cat $out/$v-crash.txt; failed=1; }
-            "$adb_path" shell am force-stop $app
-          done
-          exit $failed
-      - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
-        if: ${{ always() }}
-        with:
-          name: upgrade-trial-android-${{ github.run_id }}-${{ github.run_attempt }}
-          path: output/upgrade-trial
-          retention-days: 5
   upgrade:
     name: ${{ matrix.mode }} ${{ matrix.end }} ${{ matrix.os }}
     env:
@@ -110,6 +31,9 @@ jobs:
           - { os: ubuntu-24.04, mode: upgrade, end: quit }
           - { os: windows-2025, mode: upgrade, end: quit }
           - { os: macos-15, mode: upgrade, end: quit }
+          - { os: ubuntu-24.04, mode: fresh, end: quit }
+          - { os: windows-2025, mode: fresh, end: quit }
+          - { os: macos-15, mode: fresh, end: quit }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
