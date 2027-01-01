@@ -29,6 +29,8 @@ import 'package:cosyncing_client/src/features/sessions/workspace/server_scope_se
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_overview.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_server_switcher.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_split_layout.dart';
+import 'package:cosyncing_client/src/features/settings/controller/session_visibility_controller.dart';
+import 'package:cosyncing_client/src/platform/clock/app_clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -546,6 +548,28 @@ class _SidebarNavRow extends StatelessWidget {
   }
 }
 
+/// How many conversations the roster lists under its filters. Not the broker's
+/// own number, which has every subagent and hidden session in it.
+final _listedSessionsProvider = Provider<int>((ref) {
+  final window =
+      ref.watch(sessionRosterWindowProvider).valueOrNull ??
+      SessionRosterQueryWindow.last7Days;
+  return countRosterSessions(
+    ref.watch(rosterSessionsProvider),
+    preferences:
+        ref.watch(sessionVisibilityControllerProvider).valueOrNull ??
+        const SessionVisibilityPreferences(),
+    filters: ref
+        .watch(rosterFiltersProvider)
+        .copyWith(
+          query: '',
+          activity: rosterActivityWindow(window),
+          customDays: window.days,
+        ),
+    now: ref.read(appClockProvider)(),
+  ).kept;
+});
+
 /// The footer: the server this client is showing, and Settings, on one row.
 /// The server row opens the switcher above it.
 class _SidebarFooter extends ConsumerWidget {
@@ -572,14 +596,11 @@ class _SidebarFooter extends ConsumerWidget {
     final status = ref.watch(
       sessionListControllerProvider.select((state) => state.status),
     );
-    final sessionCount = ref.watch(
-      rosterSessionsProvider.select((sessions) => sessions.length),
-    );
     final subtitle = profile == null
         ? null
         : switch (status) {
             SessionListStatus.loaded => l10n.workspaceServerSessionCount(
-              sessionCount,
+              ref.watch(_listedSessionsProvider),
             ),
             SessionListStatus.error => l10n.sessionControlUnavailable,
             _ => l10n.connectionConnecting,

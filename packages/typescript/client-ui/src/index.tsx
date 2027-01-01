@@ -35,7 +35,7 @@ import { Keys } from './keys';
 import { Preferences, type Category } from './settings';
 import { TabIcon } from './tab-icon';
 import { fitTabs } from './tab-width';
-import { SessionList, groupRoster, StatusMark, unreadCompletions } from './session-list';
+import { SessionList, filterRows, groupRoster, StatusMark, unreadCompletions } from './session-list';
 import { Applied, FilterMenu, filtering, noFilters, reachesBack } from './filters';
 import { moveTo, pinKey, projectPin, sessionPin, shift, usePins, without } from './pins';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Notice, type Action } from './tools';
@@ -937,7 +937,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const recentLineage = useMemo(() => rosterLineage(sessions, showHidden), [sessions, showHidden]);
   const lineage = useMemo(() => listed === sessions ? recentLineage : rosterLineage(listed, showHidden),
     [listed, sessions, recentLineage, showHidden]);
-  const rosterRows = useMemo(() => [...lineage.values()].map(({ session: { tool }, status }) => ({ tool, status })), [lineage]);
+  const rosterRows = useMemo(() => filterRows(lineage, { hidden: showHidden, background, ide }, filter), [lineage, showHidden, background, ide, filter]);
   const finished = useMemo(() => unreadCompletions(events), [events]);
   const { groups, kept, pinned: places } = useMemo(() => groupRoster(lineage, { hidden: showHidden, background, ide }, filter, criteria, pins),
     [filter, showHidden, lineage, background, ide, criteria, pins]);

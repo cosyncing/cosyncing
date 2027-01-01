@@ -4,7 +4,7 @@ import type { Roster } from '@cosyncing/broker-client';
 import type { SessionInfo } from '@cosyncing/protocol';
 import { errorText, project, sessionKey, withHistory, rosterLineage, type Account, type Host } from '@cosyncing/client-core';
 import { formatMessage, t, tr } from './i18n';
-import { SessionMark, StatusMark, lastActive, ownSessions, sessionVisible, type Visibility } from './session-list';
+import { SessionMark, StatusMark, filterRows, lastActive, ownSessions, sessionVisible, type Visibility } from './session-list';
 import { Keys } from './keys';
 import { useLens } from './glass';
 import { Applied, FilterMenu, filtering, noFilters, reachesBack, span, type Criteria } from './filters';
@@ -117,15 +117,16 @@ export function AllServers({ accounts, active, recent, others, unread, otherUnre
   const [criteria, apply] = useState(noFilters);
   const needle = query.trim().toLowerCase();
   const roster = (account: Account) => account.id === active ? recent : others.get(account.id);
-  const rows = useMemo(() => accounts.flatMap(account => [...rosterLineage(roster(account)?.sessions ?? [], hidden).values()]
-    .map(({ session: { tool }, status }) => ({ tool, status }))), [accounts, active, recent, others, hidden]);
+  const { background, ide } = view;
+  const rows = useMemo(() => accounts.flatMap(account => filterRows(rosterLineage(roster(account)?.sessions ?? [], hidden), { hidden, background, ide }, needle)),
+    [accounts, active, recent, others, hidden, background, ide, needle]);
   return <section className="all-servers"><header className="page-title"><h2>{t('All servers')}</h2></header>
     <div className="finder"><div className="search"><Search/><input autoFocus aria-label={t('Search all servers')} type="search"
       placeholder={t('Search title, agent or project')} value={query} onChange={e => {
         search(e.target.value);
         if (e.target.value.trim()) setSearched(true);
       }}/></div>
-      <FilterMenu rows={rows} value={criteria} change={apply} hidden={{ value: hidden, change: include }} label={t('Filters')}/>
+      <FilterMenu rows={rows} partial={needle ? searched : reachesBack(criteria)} value={criteria} change={apply} hidden={{ value: hidden, change: include }} label={t('Filters')}/>
       <Applied value={criteria} change={apply}/></div>
     {accounts.map(account => <ServerSessions key={account.id} account={account} current={account.id === active} {...view}
       snapshot={roster(account)} unread={account.id === active ? unread : otherUnread.get(account.id)}

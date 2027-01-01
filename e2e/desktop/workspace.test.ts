@@ -1357,6 +1357,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await page.locator('.filter-menu').first().evaluate(menu => document.documentElement.dataset.glass === 'solid' ||
         getComputedStyle(menu).backdropFilter.includes('#lens'))).toBe(true);
       await capture('filters');
+      // The Claude session works as well, but is not under the chosen agent.
+      await page.getByRole('menuitem', { name: /^Status/ }).click();
+      expect(await page.getByRole('menuitemcheckbox', { name: /^Working/ }).locator('small').textContent()).toBe('1');
       await page.getByRole('menuitem', { name: /^Last active/ }).click();
       await page.getByRole('menuitemradio', { name: 'Last hour' }).click();
       await rail.getByText(running.title, { exact: true }).waitFor();

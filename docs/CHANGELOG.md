@@ -19,6 +19,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - On Windows, a desktop app that ended abruptly within seconds of its very first
   sign-in could not read that sign-in any more. The first sign-in now waits until its
   key is on disk, which takes up to ten seconds, once.
+- The phone and browser apps said "Can't reach" about a server that had been out of
+  reach for a moment only, for instance while a phone's network was still waking up,
+  and kept saying so until you tapped **Retry**. They now ask again by themselves, and
+  a network change during the check no longer counts as a failure.
+- Session counts follow the filters. The number below the server's name in the phone
+  and browser apps counts the sessions in the list instead of everything the server
+  knows, subagents included. In the filter menus, also on the desktop, the number
+  of a state counts the chosen agents only, and the other way round.
 
 ## 0.18.0 — 2027-01-01
 
