@@ -29,6 +29,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- Opening a session again in the middle of a long turn could show things in the wrong
+  order. A message of yours could stand below the agent's later work, when the
+  connection had dropped before it was confirmed in the conversation. Texts the agent
+  had written earlier in the same turn could also come a second time behind its newest
+  steps. Both now keep their place; what lies further back loads as you scroll up.
 - On a Mac, the desktop app asks for your login password one last time after the
   update to this version. Later updates keep your sign-ins without a question, and a
   new installation never asks. Going back to 0.18.0 or earlier means signing in again.
