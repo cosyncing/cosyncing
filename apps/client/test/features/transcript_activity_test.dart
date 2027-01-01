@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/feature/app_driver.dart';
 import '../support/feature/cosyncing_app.dart';
+import '../support/feature/roster_driver.dart';
 import '../support/feature/session_driver.dart';
 import '../support/feature/transcript_wire.dart';
 
@@ -98,33 +99,26 @@ List<Map<String, Object?>> reportedBand(int now) => [
 
 Finder row(String key) =>
     find.byKey(ValueKey('session-live-state-row-activity:$key'));
-Finder strip(String key) =>
-    find.byKey(ValueKey('session-live-strip-activity:$key'));
+
+/// The button of one kind above the message box.
+Finder kind(String id) => find.byKey(ValueKey('session-background-$id'));
+Finder says(String id, String text) =>
+    find.descendant(of: kind(id), matching: find.text(text));
 Finder card(String key) =>
     find.byKey(ValueKey('session-agent-activity-activity:$key'));
 
-const finishedHeader = Key('session-live-state-finished-header');
-const finishedToggle = Key('session-live-state-finished-toggle');
+const toggle = Key('session-agent-activity-toggle');
 
 extension on AppDriver {
   double top(Finder finder) => tester.getTopLeft(finder).dy;
 
-  Future<void> expandBand(String frontKey) =>
-      tapKey('session-live-strip-toggle-activity:$frontKey');
+  Future<void> openKind(String id) => tap(kind(id));
 
-  /// The expanded band scrolls inside its own capped height.
-  Future<void> toggleFinished() async {
-    await reveal(find.byKey(finishedToggle));
-    await tap(find.byKey(finishedToggle));
-  }
-
-  bool get bandExpanded => find
-      .descendant(
-        of: find.byKey(const ValueKey('session-live-state-band')),
-        matching: find.byIcon(Icons.expand_less),
+  String textIn(String key, String id) => tester
+      .widget<Text>(
+        find.descendant(of: card(id), matching: find.byKey(Key(key))),
       )
-      .evaluate()
-      .isNotEmpty;
+      .data!;
 
   void expectAbove(Finder upper, Finder lower, {String? reason}) =>
       expect(top(upper), lessThan(top(lower)), reason: reason);
@@ -159,23 +153,13 @@ void main() {
       findsNothing,
     );
     await app.tapKey('session-detail-view-item-status');
-    final summary = find.descendant(
-      of: card('cmd:done'),
-      matching: find.byKey(const Key('session-agent-activity-summary')),
-    );
-    expect(app.tester.widget<Text>(summary).data, 'Background command · 14s');
+    expect(app.textIn('session-agent-activity-elapsed', 'cmd:done'), '14s');
     await app.tap(
-      find.descendant(
-        of: card('cmd:done'),
-        matching: find.byType(ExpansionTile),
-      ),
+      find.descendant(of: card('cmd:done'), matching: find.byKey(toggle)),
     );
     expect(find.textContaining('PATH=/snap/bin:'), findsWidgets);
     await app.tap(
-      find.descendant(
-        of: card('cmd:live'),
-        matching: find.byType(ExpansionTile),
-      ),
+      find.descendant(of: card('cmd:live'), matching: find.byKey(toggle)),
     );
     expect(find.textContaining('bun run check client'), findsOneWidget);
     await app.tapKey('session-status-clear-finished');
@@ -192,8 +176,9 @@ void main() {
     expect(find.textContaining('bun run check client'), findsOneWidget);
     await app.tapKey('session-detail-view-menu');
     await app.tapKey('session-detail-view-item-chat');
-    expect(strip('cmd:done'), findsNothing);
-    expect(strip('agent:live'), findsNothing);
+    expect(kind('ended'), findsNothing);
+    expect(kind('agents'), findsNothing);
+    expect(kind('commands'), findsOneWidget);
     await app.tapKey('session-detail-information');
     // On a phone the details are a page of the session's sheet.
     expect(find.byType(BottomSheet), findsOneWidget);
@@ -201,9 +186,9 @@ void main() {
     await app.dismissModal();
   });
 
-  group('band ordering and summary', () {
-    featureTest('the strip fronts live work oldest-first and counts the band '
-        'by phase; outcomes follow, newest first, behind a fold', (f) async {
+  group('buttons above the message box', () {
+    featureTest('each kind has one button; its list has live work oldest '
+        'first and outcomes newest first', (f) async {
       final now = DateTime.now().millisecondsSinceEpoch;
       final app = await openTranscript(
         f,
@@ -211,41 +196,32 @@ void main() {
         tool: 'claude',
         viewport: FeatureViewport.desktop,
       );
+      expect(says('agents', '2 agents'), findsOneWidget);
+      expect(says('ended', '2 done'), findsOneWidget);
+      expect(kind('commands'), findsNothing);
+      // They stand between the conversation and the message box.
+      final box = find.byKey(const Key('session-detail-prompt-input'));
+      app.expectAbove(kind('agents'), box);
+      final place = app.top(kind('agents'));
 
-      // The oldest running agent fronts the band, never a finished one.
-      expect(strip('agent:bench'), findsOneWidget);
-      expect(strip('agent:map'), findsNothing);
-      expect(
-        find.descendant(
-          of: strip('agent:bench'),
-          matching: find.text('Running'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('2 running'), findsOneWidget);
-      expect(find.text('2 done'), findsOneWidget);
-      expect(find.text('+3'), findsNothing);
-      // A lone agent's 0/1 restates the pill; it is not on the strip.
-      expect(
-        find.byKey(const Key('session-live-strip-progress')),
-        findsNothing,
-      );
-
-      await app.expandBand('agent:bench');
-      // Folded away behind their count while anything is still running.
-      expect(find.text('Finished · 2'), findsOneWidget);
+      await app.openKind('agents');
+      app.expectAbove(row('agent:bench'), row('agent:review'));
       expect(row('agent:map'), findsNothing);
-      await app.toggleFinished();
-      app
-        ..expectAbove(row('agent:bench'), row('agent:review'))
-        ..expectAbove(row('agent:review'), find.byKey(finishedHeader))
-        ..expectAbove(find.byKey(finishedHeader), row('agent:map'))
-        ..expectAbove(row('agent:map'), row('agent:speed'));
+      // A lone agent's 0/1 says nothing its own state does not.
+      expect(find.textContaining('0/1'), findsNothing);
+      // The list opens over the conversation and moves nothing.
+      app.expectAbove(row('agent:review'), kind('agents'));
+      expect(app.top(kind('agents')), place);
+      await app.dismissModal();
+      expect(row('agent:bench'), findsNothing);
+
+      await app.openKind('ended');
+      app.expectAbove(row('agent:map'), row('agent:speed'));
+      expect(row('agent:bench'), findsNothing);
     });
 
-    featureTest('the band stays open when the item fronting it finishes', (
-      f,
-    ) async {
+    featureTest('what ends while its list is open stays there with its '
+        'outcome', (f) async {
       final now = DateTime.now().millisecondsSinceEpoch;
       final studio = f.network.add('http://studio.test:7734');
       final app = await openTranscript(
@@ -255,31 +231,37 @@ void main() {
         viewport: FeatureViewport.desktop,
         broker: studio,
       );
-      await app.expandBand('agent:bench');
-      expect(app.bandExpanded, isTrue);
+      await app.openKind('agents');
+      Map<String, Object?> ended(String key, String title, int elapsed) =>
+          activity(
+            key,
+            title,
+            'done',
+            startedAtMs: now - elapsed,
+            elapsedMs: elapsed,
+          );
+      await app.live(
+        studio,
+        ended('agent:bench', 'Benchmark PRs 229 and 230', 397000),
+      );
+      expect(
+        app.textIn('session-agent-activity-outcome', 'agent:bench'),
+        'Done',
+      );
+      expect(
+        app.textIn('session-agent-activity-elapsed', 'agent:bench'),
+        '6m 37s',
+      );
+      expect(says('agents', 'Review PRs 229 and 230'), findsOneWidget);
+      expect(says('ended', '3 done'), findsOneWidget);
 
       await app.live(
         studio,
-        activity(
-          'agent:bench',
-          'Benchmark PRs 229 and 230',
-          'done',
-          startedAtMs: now - 397000,
-          elapsedMs: 397000,
-        ),
+        ended('agent:review', 'Review PRs 229 and 230', 318000),
       );
-
-      // The front moved to the remaining running agent; keying the strip by
-      // its front item collapsed the panel the reader had open right here.
-      expect(strip('agent:review'), findsOneWidget);
-      expect(app.bandExpanded, isTrue);
-      expect(find.text('1 running'), findsOneWidget);
-      expect(find.text('3 done'), findsOneWidget);
-      // The newest outcome heads the finished section.
-      await app.toggleFinished();
-      app
-        ..expectAbove(find.byKey(finishedHeader), row('agent:bench'))
-        ..expectAbove(row('agent:bench'), row('agent:map'));
+      expect(row('agent:review'), findsOneWidget);
+      expect(kind('agents'), findsNothing);
+      expect(says('ended', '4 done'), findsOneWidget);
     });
 
     featureTest('Clear finished dismisses every outcome and keeps live work; '
@@ -289,12 +271,10 @@ void main() {
         f,
         reportedBand(now),
         tool: 'claude',
-        viewport: FeatureViewport.desktop,
+        viewport: FeatureViewport.phone,
+        deepLink: true,
       );
-      await app.expandBand('agent:bench');
-      await app.toggleFinished();
-      expect(row('agent:map'), findsOneWidget);
-
+      await app.openKind('ended');
       await app.tap(
         find.byKey(
           const ValueKey('session-live-state-dismiss-activity:agent:map'),
@@ -302,114 +282,50 @@ void main() {
       );
       expect(row('agent:map'), findsNothing);
       expect(row('agent:speed'), findsOneWidget);
-      expect(row('agent:bench'), findsOneWidget);
-      expect(app.bandExpanded, isTrue);
-      expect(find.text('1 done'), findsOneWidget);
+      expect(says('ended', '1 done'), findsOneWidget);
 
-      // Folded again: Clear works from the header without the cards on screen.
-      await app.toggleFinished();
+      await app.tapKey('session-live-state-clear-finished');
       expect(row('agent:speed'), findsNothing);
-      final clear = find.byKey(const Key('session-live-state-clear-finished'));
-      await app.reveal(clear);
-      await app.tap(clear);
-
-      expect(row('agent:bench'), findsOneWidget);
-      expect(row('agent:review'), findsOneWidget);
-      expect(find.byKey(finishedHeader), findsNothing);
-      expect(find.text('2 running'), findsOneWidget);
-      expect(
-        find.byKey(const Key('session-live-strip-count-done')),
-        findsNothing,
-      );
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(kind('ended'), findsNothing);
+      expect(says('agents', '2 agents'), findsOneWidget);
     });
 
-    featureTest('the finished section folds while work is live and opens once '
-        'none is', (f) async {
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final studio = f.network.add('http://studio.test:7734');
+    featureTest('the arrow of an agent opens its own session', (f) async {
+      final studio = f.network.add('http://studio.test:7734')
+        ..addSession(
+          's1',
+          'Fix login',
+          tool: 'claude',
+          cwd: '/work/studio',
+          nativeId: 's1-native',
+        )
+        ..addSession(
+          'child',
+          'Review the layout',
+          tool: 'claude',
+          cwd: '/work/studio',
+          nativeId: 'child-native',
+          parentThreadId: 's1-native',
+        )
+        ..transcripts['child'] = [answerRow('The layout holds.', key: 'a1')];
       final app = await openTranscript(
         f,
-        reportedBand(now),
+        [
+          activity('agent:child-native', 'Look at the layout', 'running'),
+          activity('agent:other', 'Nothing to open', 'running'),
+        ],
         tool: 'claude',
-        viewport: FeatureViewport.desktop,
+        viewport: FeatureViewport.phone,
         broker: studio,
       );
-      await app.expandBand('agent:bench');
-      expect(find.text('Finished · 2'), findsOneWidget);
-      expect(row('agent:map'), findsNothing);
-      expect(row('agent:speed'), findsNothing);
-
-      await app.liveAll(studio, [
-        activity(
-          'agent:review',
-          'Review PRs 229 and 230',
-          'done',
-          startedAtMs: now - 318000,
-          elapsedMs: 318000,
-        ),
-        activity(
-          'agent:bench',
-          'Benchmark PRs 229 and 230',
-          'done',
-          startedAtMs: now - 397000,
-          elapsedMs: 397000,
-        ),
-      ]);
-
-      // Nothing is live, so the outcomes are the band's content.
-      expect(find.text('Finished · 4'), findsOneWidget);
-      expect(app.bandExpanded, isTrue);
-      for (final key in ['agent:bench', 'agent:review', 'agent:map']) {
-        expect(row(key), findsOneWidget, reason: key);
-      }
-    });
-
-    featureTest("the reader's fold choice outlasts new outcomes and the "
-        'default flipping', (f) async {
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final studio = f.network.add('http://studio.test:7734');
-      final app = await openTranscript(
-        f,
-        reportedBand(now),
-        tool: 'claude',
-        viewport: FeatureViewport.desktop,
-        broker: studio,
-      );
-      await app.expandBand('agent:bench');
-
-      await app.toggleFinished();
-      expect(row('agent:map'), findsOneWidget);
-      await app.live(
-        studio,
-        activity(
-          'agent:review',
-          'Review PRs 229 and 230',
-          'done',
-          startedAtMs: now - 318000,
-          elapsedMs: 318000,
-        ),
-      );
-      // Opened by hand, and a new outcome does not fold it back.
-      expect(find.text('Finished · 3'), findsOneWidget);
-      expect(row('agent:review'), findsOneWidget);
-
-      await app.toggleFinished();
-      expect(row('agent:map'), findsNothing);
-      await app.live(
-        studio,
-        activity(
-          'agent:bench',
-          'Benchmark PRs 229 and 230',
-          'done',
-          startedAtMs: now - 397000,
-          elapsedMs: 397000,
-        ),
-      );
-      // Folded by hand: the last live card finishing, which would open an
-      // untouched section, leaves it folded.
-      expect(find.text('Finished · 4'), findsOneWidget);
-      expect(row('agent:map'), findsNothing);
-      expect(row('agent:bench'), findsNothing);
+      await app.openKind('agents');
+      final arrow = find.byKey(const Key('session-agent-activity-open'));
+      expect(arrow, findsOneWidget);
+      await app.tap(arrow);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(app.openTabKeys, contains('claude/child'));
+      await app.waitFor(find.text('The layout holds.'));
     });
 
     featureTest('a harness that stamps no start time keeps first-seen order '
@@ -436,9 +352,9 @@ void main() {
       );
       await app.liveAll(studio, frames);
 
-      expect(strip('agent:first'), findsOneWidget);
-      await app.expandBand('agent:first');
+      await app.openKind('agents');
       app.expectAbove(row('agent:first'), row('agent:second'));
+      await app.dismissModal();
 
       // The same frames as another session's saved history: the band the
       // reader finds after a reload is the one they watched arrive.
@@ -446,38 +362,60 @@ void main() {
         ..addSession('s2', 'Replayed', tool: 'claude', cwd: '/work/studio')
         ..transcripts['s2'] = frames;
       await app.go('/sessions/claude/s2');
-      await app.waitFor(strip('agent:first'));
-      await app.expandBand('agent:first');
+      await app.waitFor(kind('agents'));
+      await app.openKind('agents');
       app.expectAbove(row('agent:first'), row('agent:second'));
     });
 
-    featureTest('a phone-width strip shows its counts without overflowing', (
-      f,
-    ) async {
+    featureTest('on a phone five kinds at once still fit, and a question is '
+        'shown in full', (f) async {
       final now = DateTime.now().millisecondsSinceEpoch;
+      final studio = f.network.add('http://studio.test:7734');
+      Map<String, Object?> goal(String status) => {
+        'type': 'goal-state',
+        'key': 'current',
+        'status': status,
+        'title': 'Ship the notes',
+        'detail': 'Which version number?',
+        'startedAt': now - 300000,
+      };
       final app = await openTranscript(
         f,
-        reportedBand(now),
+        [
+          ...reportedBand(now),
+          activity('cmd:watch', 'bun run watch', 'running', kind: 'command'),
+          activity('cmd:lint', 'bun run lint', 'error', kind: 'command'),
+          goal('active'),
+          {
+            'type': 'task-list-state',
+            'key': 'plan',
+            'status': 'running',
+            'items': [
+              {'title': 'Read', 'status': 'done'},
+              {'title': 'Write', 'status': 'in-progress'},
+            ],
+          },
+        ],
         tool: 'claude',
         viewport: FeatureViewport.phone,
+        broker: studio,
         deepLink: true,
       );
+      // Symbols and figures only, where names have no room.
+      expect(says('goal:current', '5m'), findsOneWidget);
+      expect(says('task-list:plan', '1/2'), findsOneWidget);
+      expect(says('agents', '2'), findsOneWidget);
+      expect(says('commands', 'bun run watch'), findsNothing);
+      final semantics = app.tester.ensureSemantics();
+      await app.settle();
+      expect(find.bySemanticsLabel('2 agents'), findsOneWidget);
+      semantics.dispose();
+      expect(app.tester.takeException(), isNull);
+      expect(find.text('Which version number?'), findsNothing);
 
-      // Below 420 the counts drop their words and the kind label yields; the
-      // words move to the tooltip.
-      final running = find.byKey(const Key('session-live-strip-count-running'));
-      expect(
-        find.descendant(of: running, matching: find.text('2')),
-        findsOneWidget,
-      );
-      expect(find.byTooltip('2 running'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: strip('agent:bench'),
-          matching: find.text('Activity'),
-        ),
-        findsNothing,
-      );
+      await app.live(studio, goal('blocked'));
+      expect(kind('goal:current'), findsNothing);
+      expect(find.text('Which version number?'), findsOneWidget);
       expect(app.tester.takeException(), isNull);
     });
 
@@ -504,37 +442,19 @@ void main() {
         tool: 'claude',
         viewport: FeatureViewport.desktop,
       );
-      await app.expandBand('agent:live');
-      await app.toggleFinished();
-
-      for (final key in ['agent:live', 'agent:over']) {
+      for (final (id, key) in [
+        ('agents', 'agent:live'),
+        ('ended', 'agent:over'),
+      ]) {
+        await app.openKind(id);
+        expect(card(key), findsOneWidget, reason: key);
         expect(
-          find.descendant(of: card(key), matching: find.byType(ExpansionTile)),
+          find.descendant(of: card(key), matching: find.byKey(toggle)),
           findsNothing,
           reason: key,
         );
-        expect(
-          find.descendant(
-            of: card(key),
-            matching: find.byKey(const Key('session-agent-activity-row')),
-          ),
-          findsOneWidget,
-          reason: key,
-        );
-        expect(
-          find.descendant(
-            of: card(key),
-            matching: find.textContaining('Background agent'),
-          ),
-          findsOneWidget,
-          reason: key,
-        );
-        await app.reveal(card(key));
-        await app.tap(card(key));
+        await app.dismissModal();
       }
-      // The card used to expand onto "Progress remains live until the Server
-      // reports completion." beside a Done pill as well as a Running one.
-      expect(find.textContaining('remains live'), findsNothing);
     });
 
     featureTest('a workflow with children still expands onto them', (f) async {
@@ -562,28 +482,16 @@ void main() {
         tool: 'claude',
         viewport: FeatureViewport.desktop,
       );
-      // A fan-out of two is news, so the strip carries its progress.
-      expect(
-        find.byKey(const Key('session-live-strip-progress')),
-        findsOneWidget,
-      );
-      await app.expandBand('wf:review');
-      expect(
-        find.descendant(
-          of: card('wf:review'),
-          matching: find.byType(ExpansionTile),
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('Check the tests'), findsNothing);
-      await app.tap(
-        find.descendant(
-          of: card('wf:review'),
-          matching: find.text('Review fan-out'),
-        ),
-      );
+      // A fan-out of two is news, so the button carries its progress.
+      expect(says('agents', '1/2'), findsOneWidget);
+      await app.openKind('agents');
+      // The only one of its kind shows its steps at once.
       expect(find.text('Read the diff'), findsOneWidget);
       expect(find.text('Check the tests'), findsOneWidget);
+      await app.tap(
+        find.descendant(of: card('wf:review'), matching: find.byKey(toggle)),
+      );
+      expect(find.text('Check the tests'), findsNothing);
     });
   });
 
@@ -598,13 +506,12 @@ void main() {
         tool: 'claude',
         viewport: FeatureViewport.desktop,
       );
-      await app.expandBand('subagent-1');
+      await app.openKind(frame['status'] == 'running' ? 'agents' : 'ended');
       return app;
     }
 
-    String summary(AppDriver app) => app.tester
-        .widget<Text>(find.byKey(const Key('session-agent-activity-summary')))
-        .data!;
+    final elapsed = find.byKey(const Key('session-agent-activity-elapsed'));
+    String summary(AppDriver app) => app.tester.widget<Text>(elapsed).data!;
 
     Map<String, Object?> agent(String status, {int? elapsedMs}) => activity(
       'subagent-1',
@@ -616,19 +523,20 @@ void main() {
     featureTest('a finished card with no measured duration shows none, and '
         'stays showing none', (f) async {
       final app = await openCard(f, agent('done'));
-      expect(summary(app), 'Background agent');
+      expect(card('subagent-1'), findsOneWidget);
+      expect(elapsed, findsNothing);
       // A duration invented from the card's own first-render guess would
       // appear and keep climbing.
       await app.elapse(const Duration(minutes: 2));
-      expect(summary(app), 'Background agent');
+      expect(elapsed, findsNothing);
     });
 
     featureTest('a finished card reports the duration it was given and stops '
         'there', (f) async {
       final app = await openCard(f, agent('done', elapsedMs: 42000));
-      expect(summary(app), contains('42s'));
+      expect(summary(app), '42s');
       await app.elapse(const Duration(minutes: 2));
-      expect(summary(app), contains('42s'));
+      expect(summary(app), '42s');
     });
 
     featureTest('a running card keeps a duration when the tool reported '
@@ -636,8 +544,7 @@ void main() {
       // A quiet running agent emits nothing for minutes, so the card floors
       // its elapsed at the wall clock.
       final quiet = await openCard(f, agent('running'));
-      expect(summary(quiet), isNot('Background agent'));
-      expect(summary(quiet), contains('s'));
+      expect(summary(quiet), matches(r'^\d+s$'));
     });
 
     featureTest('a running card reports the measured duration', (f) async {
@@ -653,7 +560,7 @@ void main() {
       final openedAt = DateTime.now();
       final app = await openCard(f, agent('running', elapsedMs: 5000));
       final spentMs = DateTime.now().difference(openedAt).inMilliseconds;
-      final rendered = RegExp(r' · (\d+)s$').firstMatch(summary(app));
+      final rendered = RegExp(r'^(\d+)s$').firstMatch(summary(app));
       expect(rendered, isNotNull, reason: summary(app));
       expect(
         int.parse(rendered!.group(1)!),
@@ -678,13 +585,7 @@ void main() {
         tool: 'claude',
         viewport: FeatureViewport.desktop,
       );
-      await done.expandBand('cmd:quiet');
-      await done.tap(
-        find.descendant(
-          of: card('cmd:quiet'),
-          matching: find.text('Build the bundle'),
-        ),
-      );
+      await done.openKind('ended');
       expect(find.text('No output'), findsOneWidget);
       expect(
         find.text('Progress remains live until the Server reports completion.'),
@@ -709,20 +610,14 @@ void main() {
         tool: 'claude',
         viewport: FeatureViewport.desktop,
       );
-      await app.expandBand('cmd:quiet');
-      await app.tap(
-        find.descendant(
-          of: card('cmd:quiet'),
-          matching: find.text('Build the bundle'),
-        ),
-      );
+      await app.openKind('commands');
       expect(find.text('No output yet'), findsOneWidget);
     });
   });
 
   group('goal and task panels', () {
-    const goalStrip = ValueKey('session-live-strip-goal:current');
-    const taskStrip = ValueKey('session-live-strip-task-list:plan');
+    const goalStrip = ValueKey('session-background-goal:current');
+    const taskStrip = ValueKey('session-background-task-list:plan');
 
     Map<String, Object?> goal(String status, String title, {int? elapsedMs}) =>
         {
@@ -766,17 +661,17 @@ void main() {
       expect(find.byKey(goalStrip), findsOneWidget);
       expect(find.text('Obsolete objective'), findsNothing);
       expect(find.byKey(taskStrip), findsNothing);
-      // The paused goal fronts the band; the finished list is the one done.
-      expect(find.text('1 paused'), findsOneWidget);
-      expect(find.text('1 done'), findsOneWidget);
+      expect(says('goal:current', 'Paused'), findsOneWidget);
+      expect(says('ended', '1 done'), findsOneWidget);
       expect(find.text('Goal state'), findsNothing);
       expect(find.text('Task list state'), findsNothing);
 
       await app.tap(find.byKey(goalStrip));
       expect(find.text('Current objective'), findsWidgets);
-      // The finished checklist is an outcome: folded while the goal is live.
+      // The finished checklist is an outcome.
       expect(find.text('Launch checklist'), findsNothing);
-      await app.toggleFinished();
+      await app.dismissModal();
+      await app.openKind('ended');
       expect(find.text('Launch checklist'), findsOneWidget);
       await app.tap(find.text('Launch checklist'));
       expect(find.text('Current task'), findsOneWidget);
@@ -837,17 +732,17 @@ void main() {
           locale: locale,
           viewport: FeatureViewport.desktop,
         );
-        expect(find.byKey(taskStrip), findsOneWidget);
+        expect(kind('ended'), findsOneWidget);
         // A 3 second auto-archive once removed it, and keyed on the
         // localized label so it never fired in Chinese.
         await app.elapse(const Duration(seconds: 4));
-        expect(find.byKey(taskStrip), findsOneWidget);
+        expect(kind('ended'), findsOneWidget);
 
-        await app.tap(find.byKey(taskStrip));
+        await app.tap(kind('ended'));
         await app.tap(find.byKey(const Key('session-task-list-expansion')));
         expect(find.text('Ship it'), findsOneWidget);
         await app.elapse(const Duration(seconds: 4));
-        expect(find.byKey(taskStrip), findsOneWidget);
+        expect(kind('ended'), findsOneWidget);
         expect(find.text('Ship it'), findsOneWidget);
       });
     }
@@ -933,10 +828,8 @@ void main() {
         viewport: FeatureViewport.desktop,
         broker: studio,
       );
-      expect(strip('agent:review'), findsOneWidget);
-      await app.tap(strip('agent:review'));
+      await app.openKind('agents');
       expect(find.textContaining('17.5k tokens'), findsOneWidget);
-      expect(find.textContaining('Background agent'), findsOneWidget);
       expect(find.text('Agent activity'), findsNothing);
 
       await app.live(
@@ -949,10 +842,10 @@ void main() {
         ),
       );
       // A terminal activity is not retired automatically: it stays until the
-      // reader archives it, and both surfaces say Done.
+      // reader archives it, and both surfaces say so.
       expect(card('agent:review'), findsOneWidget);
-      expect(strip('agent:review'), findsOneWidget);
-      expect(find.text('Done'), findsNWidgets(2));
+      expect(says('ended', '1 done'), findsOneWidget);
+      expect(find.text('Done'), findsOneWidget);
       expect(find.text('Running'), findsNothing);
     });
 
@@ -978,15 +871,14 @@ void main() {
         viewport: FeatureViewport.desktop,
         broker: studio,
       );
-      expect(strip('cmd:toolu_1'), findsOneWidget);
-
       // Dismissing a running command means "not now", not "never tell me".
+      await app.openKind('commands');
       await app.tap(
         find.byKey(
-          const ValueKey('session-live-strip-archive-activity:cmd:toolu_1'),
+          const ValueKey('session-live-state-dismiss-activity:cmd:toolu_1'),
         ),
       );
-      expect(strip('cmd:toolu_1'), findsNothing);
+      expect(kind('commands'), findsNothing);
 
       await app.live(
         studio,
@@ -1002,8 +894,7 @@ void main() {
       );
       // The archive identity carries whether the work ended, so the terminal
       // frame returns the card once, carrying the outcome.
-      expect(strip('cmd:toolu_1'), findsOneWidget);
-      expect(find.text('Failed'), findsWidgets);
+      expect(says('ended', '1 failed'), findsOneWidget);
     });
   });
 

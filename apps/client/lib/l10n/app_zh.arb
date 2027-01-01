@@ -808,6 +808,8 @@
   "pending": "等待中",
   "liveStateRunningCount": "{count} 个进行中",
   "liveStatePausedCount": "{count} 个已暂停",
+  "backgroundAgentsCount": "{count} 个代理",
+  "backgroundCommandsCount": "{count} 个命令",
   "liveStateFailedCount": "{count} 个失败",
   "liveStateDoneCount": "{count} 个已完成",
   "liveStateFinishedSection": "已结束 · {count}",

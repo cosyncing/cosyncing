@@ -65,20 +65,12 @@ void main() {
 
       expect(
         find.byKey(
-          const ValueKey('session-live-strip-command:compact'),
+          const ValueKey('session-command-progress-command:compact'),
         ),
         findsOneWidget,
       );
-      tester
-          .widget<InkWell>(
-            find.byKey(
-              const ValueKey('session-live-strip-toggle-command:compact'),
-            ),
-          )
-          .onTap!();
-      await tester.pump(const Duration(milliseconds: 250));
       expect(
-        find.byKey(const Key('session-command-progress-indicator')),
+        find.byKey(const Key('session-command-progress-elapsed')),
         findsOneWidget,
       );
 
@@ -88,7 +80,7 @@ void main() {
       await tester.pump();
       expect(
         find.byKey(
-          const ValueKey('session-live-strip-command:compact'),
+          const ValueKey('session-command-progress-command:compact'),
         ),
         findsOneWidget,
       );
@@ -105,7 +97,7 @@ void main() {
       await tester.pump();
       expect(
         find.byKey(
-          const ValueKey('session-live-strip-command:compact'),
+          const ValueKey('session-command-progress-command:compact'),
         ),
         findsNothing,
       );

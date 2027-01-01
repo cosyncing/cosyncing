@@ -2779,6 +2779,24 @@
       }
     }
   },
+  "backgroundAgentsCount": "{count, plural, =1{1 agent} other{{count} agents}}",
+  "@backgroundAgentsCount": {
+    "description": "Button above the message box and heading of its list.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backgroundCommandsCount": "{count, plural, =1{1 command} other{{count} commands}}",
+  "@backgroundCommandsCount": {
+    "description": "Button above the message box and heading of its list.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "liveStateFailedCount": "{count} failed",
   "@liveStateFailedCount": {
     "description": "Activity strip count of items that ended with an error.",

@@ -762,6 +762,8 @@
   "pending": "待機中",
   "liveStateRunningCount": "{count} 件実行中",
   "liveStatePausedCount": "{count} 件一時停止",
+  "backgroundAgentsCount": "エージェント {count} 件",
+  "backgroundCommandsCount": "コマンド {count} 件",
   "liveStateFailedCount": "{count} 件失敗",
   "liveStateDoneCount": "{count} 件完了",
   "liveStateFinishedSection": "終了 · {count}",

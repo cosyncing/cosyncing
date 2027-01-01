@@ -28,7 +28,6 @@ class _ChatPanel extends ConsumerWidget {
     required this.stagedAttachments,
     required this.archivedLiveState,
     required this.onArchiveLiveState,
-    required this.archiveTargetKey,
     required this.reportView,
     required this.toolsExpanded,
     required this.toolExpansionRevision,
@@ -82,7 +81,6 @@ class _ChatPanel extends ConsumerWidget {
   final List<SessionStagedAttachment> stagedAttachments;
   final Map<String, String> archivedLiveState;
   final ValueChanged<List<_LiveStateItem>> onArchiveLiveState;
-  final GlobalKey archiveTargetKey;
   final bool reportView;
   final bool toolsExpanded;
   final int toolExpansionRevision;
@@ -251,17 +249,6 @@ class _ChatPanel extends ConsumerWidget {
         onRetryBootstrap: onRetryBootstrap,
       ),
     );
-    final liveStateSurface = _SessionLiveStateSurface(
-      liveState: state.liveState,
-      commandProgress: state.commandProgress,
-      commands: commands,
-      controller: controller,
-      isConnected: isConnected,
-      canPrompt: control.canPrompt,
-      archivedIdentities: archivedLiveState,
-      onArchive: onArchiveLiveState,
-      archiveTargetKey: archiveTargetKey,
-    );
     final bootstrapStatus = _bootstrapShowsInlineStatus(bootstrap)
         ? _SessionDetailBootstrapInlineStatus(
             bootstrap: bootstrap,
@@ -361,14 +348,11 @@ class _ChatPanel extends ConsumerWidget {
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                // The expanded panel is the reading surface for a plan or task
-                // list, so its cap follows the viewport instead of a fixed 160:
-                // at that height an opened list showed two rows. The transcript
-                // still keeps the majority of the work surface.
-                final liveStateMaxHeight = (constraints.maxHeight * 0.45).clamp(
-                  160.0,
-                  420.0,
-                );
+                // A plan to approve is read here, so it gets room with the
+                // window. The conversation keeps most of it.
+                final askHeight = constraints.maxHeight < 360
+                    ? constraints.maxHeight * 0.4
+                    : (constraints.maxHeight * 0.45).clamp(160.0, 420.0);
                 return Column(
                   children: [
                     // Refusal details must not push the composer below
@@ -388,23 +372,25 @@ class _ChatPanel extends ConsumerWidget {
                         ),
                       ),
                     if (bootstrapStatus != null) bootstrapStatus,
-                    if (!state.liveState.isEmpty ||
-                        state.commandProgress != null)
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: constraints.maxHeight < 360
-                              ? constraints.maxHeight * 0.3
-                              : liveStateMaxHeight,
-                        ),
-                        child: SingleChildScrollView(
-                          child: _ReadableColumn(child: liveStateSurface),
-                        ),
-                      ),
                     Expanded(
                       child: Focus(
                         focusNode: transcriptFocusNode,
                         child: transcript,
                       ),
+                    ),
+                    // On top of the message box, so that the conversation
+                    // keeps its place when work begins or ends.
+                    _BackgroundBand(
+                      sessionKey: sessionKey,
+                      liveState: state.liveState,
+                      commandProgress: state.commandProgress,
+                      commands: commands,
+                      controller: controller,
+                      isConnected: isConnected,
+                      canPrompt: control.canPrompt,
+                      archivedIdentities: archivedLiveState,
+                      onArchive: onArchiveLiveState,
+                      maxAskHeight: askHeight,
                     ),
                   ],
                 );
@@ -484,136 +470,9 @@ class _PromptPresenceState extends State<_PromptPresence> {
       widget.builder(context, hasText: _hasText);
 }
 
-/// Pinned, keyed goal/task state above the transcript.
-///
-/// These broker messages describe current session state. They replace by key
-/// and never accumulate as chronological chat bubbles.
-class _SessionLiveStateSurface extends StatelessWidget {
-  const _SessionLiveStateSurface({
-    required this.liveState,
-    required this.commandProgress,
-    required this.commands,
-    required this.controller,
-    required this.isConnected,
-    required this.canPrompt,
-    required this.archivedIdentities,
-    required this.onArchive,
-    required this.archiveTargetKey,
-  });
-
-  final SessionLiveState liveState;
-  final SessionCommandProgress? commandProgress;
-  final List<SlashCommand> commands;
-  final SessionDetailController controller;
-  final bool isConnected;
-  final bool canPrompt;
-  final Map<String, String> archivedIdentities;
-  final ValueChanged<List<_LiveStateItem>> onArchive;
-  final GlobalKey archiveTargetKey;
-
-  @override
-  Widget build(BuildContext context) {
-    final items = _liveStateItemsFromParts(
-      AppLocalizations.of(context),
-      liveState,
-      commandProgress,
-    );
-    final visibleItems = items
-        .where(
-          (item) =>
-              item.actionRequired ||
-              archivedIdentities[item.id] != item.archiveIdentity,
-        )
-        .toList(growable: false);
-    if (visibleItems.isEmpty) {
-      return const SizedBox(
-        key: Key('session-live-state-surface'),
-      );
-    }
-    // One ordering, read by both the strip and the expanded list: whatever
-    // needs an answer, then live work, then outcomes. The strip fronts the
-    // first item, so a finished card can no longer stand in front of two that
-    // are still running.
-    final orderedItems = _orderLiveStateItems(visibleItems);
-    final primary = orderedItems.first;
-    // Every outcome ranks below all live work, so this splits the order
-    // without disturbing it.
-    final liveItems = [
-      for (final item in orderedItems)
-        if (!item.isFinished) item,
-    ];
-    final finishedItems = [
-      for (final item in orderedItems)
-        if (item.isFinished) item,
-    ];
-    final goalCommand = _findGoalCommand(commands);
-    Widget row(_LiveStateItem item) => _DismissibleLiveStateRow(
-      key: ValueKey('session-live-state-row-${item.id}'),
-      item: item,
-      onDismiss: item.actionRequired ? null : () => onArchive([item]),
-      child: _buildFullLiveStateItem(
-        item,
-        goalCommand: goalCommand,
-        controller: controller,
-        isConnected: isConnected,
-        canPrompt: canPrompt,
-      ),
-    );
-    return Column(
-      key: const Key('session-live-state-surface'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // One strip for the whole band, keyed by the band and not by whichever
-        // item fronts it. Fronting now follows status, so the front changes
-        // whenever a card finishes, and a per-item key collapsed the panel the
-        // reader had open at exactly that moment.
-        _ArchivableLiveStateItem(
-          key: const ValueKey('session-live-state-band'),
-          item: primary,
-          summary: orderedItems.length > 1
-              ? _LiveStateSummary.of(orderedItems)
-              : null,
-          initiallyExpanded: visibleItems.any(
-            (item) => item.actionRequired,
-          ),
-          onArchive: () => onArchive([primary]),
-          archiveTargetKey: archiveTargetKey,
-          fullCard: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var index = 0; index < liveItems.length; index++) ...[
-                row(liveItems[index]),
-                if (index < liveItems.length - 1 || finishedItems.isNotEmpty)
-                  const SizedBox(height: 8),
-              ],
-              // A lone card needs no section around it; its own dismiss is
-              // enough.
-              if (finishedItems.isNotEmpty && orderedItems.length == 1)
-                row(finishedItems.single)
-              else if (finishedItems.isNotEmpty)
-                _FinishedLiveStateSection(
-                  // Keyed by the band, so the reader's fold choice survives
-                  // cards arriving, finishing and being dismissed.
-                  key: const ValueKey('session-live-state-finished'),
-                  count: finishedItems.length,
-                  // Folded while anything is live: outcomes pile up over a
-                  // long session and would push the work still running out
-                  // of the band's capped height. With nothing live, the
-                  // outcomes ARE the content, so the section opens.
-                  openByDefault: liveItems.isEmpty,
-                  onClear: () => onArchive(finishedItems),
-                  children: [for (final item in finishedItems) row(item)],
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _FullLiveStatePanel extends StatelessWidget {
   const _FullLiveStatePanel({
+    required this.sessionKey,
     required this.liveState,
     required this.commandProgress,
     required this.commands,
@@ -632,6 +491,7 @@ class _FullLiveStatePanel extends StatelessWidget {
   final bool canPrompt;
   final Map<String, String> archivedIdentities;
   final ValueChanged<List<_LiveStateItem>> onArchive;
+  final SessionDetailKey sessionKey;
 
   @override
   Widget build(BuildContext context) {
@@ -671,6 +531,9 @@ class _FullLiveStatePanel extends StatelessWidget {
             onDismiss: item.actionRequired ? null : () => onArchive([item]),
             child: _buildFullLiveStateItem(
               item,
+              sessionKey: sessionKey,
+              inset: 0,
+              alone: false,
               goalCommand: goalCommand,
               controller: controller,
               isConnected: isConnected,
@@ -712,7 +575,7 @@ class _LiveStateItem {
     required this.label,
     required this.title,
     required this.statusLabel,
-    required this.icon,
+    required this.glyph,
     required this.actionRequired,
     required this.phase,
     this.done,
@@ -728,7 +591,7 @@ class _LiveStateItem {
   final String label;
   final String title;
   final String statusLabel;
-  final IconData icon;
+  final StrokeGlyph glyph;
   final bool actionRequired;
   final _LiveStatePhase phase;
   final int? done;
@@ -745,11 +608,8 @@ class _LiveStateItem {
       phase == _LiveStatePhase.failed || phase == _LiveStatePhase.done;
 }
 
-/// The band's rank for [item]: lower fronts the strip.
-///
-/// A running background command sits below other live work — nothing about it
-/// is actionable and it is expected to sit there for minutes — but above every
-/// outcome, because it is still live.
+/// The place of [item] in a list: questions, live work, commands that run on
+/// their own for minutes, then what has ended.
 int _liveStateRank(_LiveStateItem item) => switch (item.phase) {
   _LiveStatePhase.needsInput => 0,
   _LiveStatePhase.running ||
@@ -800,34 +660,7 @@ List<_LiveStateItem> _orderLiveStateItems(List<_LiveStateItem> items) {
   return [for (final entry in indexed) entry.$2];
 }
 
-/// Per-phase counts across the band, shown on the strip when it holds more
-/// than one item.
-final class _LiveStateSummary {
-  const _LiveStateSummary({
-    required this.running,
-    required this.paused,
-    required this.failed,
-    required this.done,
-  });
-
-  factory _LiveStateSummary.of(List<_LiveStateItem> items) {
-    int count(_LiveStatePhase phase) =>
-        items.where((item) => item.phase == phase).length;
-    return _LiveStateSummary(
-      running: count(_LiveStatePhase.running),
-      paused: count(_LiveStatePhase.paused),
-      failed: count(_LiveStatePhase.failed),
-      done: count(_LiveStatePhase.done),
-    );
-  }
-
-  final int running;
-  final int paused;
-  final int failed;
-  final int done;
-}
-
-/// Whether an item is a background shell command, the band's lowest rank.
+/// Whether an item is a shell command rather than an agent.
 bool _isBackgroundCommand(_LiveStateItem item) {
   final value = item.value;
   return value is AgentActivitySnapshot &&
@@ -849,7 +682,7 @@ List<_LiveStateItem> _liveStateItemsFromParts(
         label: l10n.command,
         title: '/${progress.name}',
         statusLabel: l10n.running,
-        icon: Icons.compress_rounded,
+        glyph: StrokeGlyph.single,
         actionRequired: false,
         phase: _LiveStatePhase.running,
       ),
@@ -885,10 +718,9 @@ List<_LiveStateItem> _liveStateItemsFromParts(
           AgentActivityStatus.retired ||
           AgentActivityStatus.unknown => l10n.activity,
         },
-        // A shell is not an agent, and the band can hold both at once.
-        icon: activity.kind == AgentActivityKind.command
-            ? Icons.terminal_outlined
-            : Icons.psychology_outlined,
+        glyph: activity.kind == AgentActivityKind.command
+            ? StrokeGlyph.terminal
+            : StrokeGlyph.agent,
         actionRequired: false,
         phase: switch (activity.status) {
           AgentActivityStatus.running => _LiveStatePhase.running,
@@ -917,13 +749,14 @@ List<_LiveStateItem> _liveStateItemsFromParts(
           GoalStateStatus.paused => l10n.paused,
           _ => l10n.active,
         },
-        icon: Icons.track_changes_outlined,
+        glyph: StrokeGlyph.goal,
         actionRequired: goal.status == GoalStateStatus.blocked,
         phase: switch (goal.status) {
           GoalStateStatus.blocked => _LiveStatePhase.needsInput,
           GoalStateStatus.paused => _LiveStatePhase.paused,
           _ => _LiveStatePhase.running,
         },
+        startedAtMs: goal.startedAt,
       ),
     for (final taskList in liveState.taskLists)
       _LiveStateItem(
@@ -938,7 +771,7 @@ List<_LiveStateItem> _liveStateItemsFromParts(
             : taskList.semantic?.state == PlanSemanticState.proposed
             ? l10n.review
             : l10n.running,
-        icon: Icons.checklist_rounded,
+        glyph: StrokeGlyph.tasks,
         actionRequired: taskList.semantic?.state == PlanSemanticState.proposed,
         phase: taskList.semantic?.state == PlanSemanticState.proposed
             ? _LiveStatePhase.needsInput
@@ -977,12 +810,15 @@ String? _primaryLiveStateProgress(List<_LiveStateItem> items) {
 
 Widget _buildFullLiveStateItem(
   _LiveStateItem item, {
+  required SessionDetailKey sessionKey,
+  required bool alone,
   required SlashCommand? goalCommand,
   required SessionDetailController controller,
   required bool isConnected,
   required bool canPrompt,
+  double inset = 12,
 }) {
-  return switch (item.kind) {
+  final card = switch (item.kind) {
     _LiveStateItemKind.command => _CommandProgressCard(
       key: Key('session-command-progress-${item.id}'),
       progress: item.value as SessionCommandProgress,
@@ -990,6 +826,9 @@ Widget _buildFullLiveStateItem(
     _LiveStateItemKind.activity => _AgentActivityCard(
       key: Key('session-agent-activity-${item.id}'),
       activity: item.value as AgentActivitySnapshot,
+      sessionKey: sessionKey,
+      inset: inset,
+      openAtFirst: alone,
     ),
     _LiveStateItemKind.goal => _GoalStateCard(
       key: Key('session-goal-state-${item.id}'),
@@ -1007,4 +846,10 @@ Widget _buildFullLiveStateItem(
       canPrompt: canPrompt,
     ),
   };
+  return item.kind == _LiveStateItemKind.activity
+      ? card
+      : Padding(
+          padding: EdgeInsets.symmetric(horizontal: inset, vertical: 4),
+          child: card,
+        );
 }

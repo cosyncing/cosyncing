@@ -149,6 +149,7 @@ import 'package:go_router/go_router.dart';
 part 'session_detail_action_copy.dart';
 part 'session_detail_agent_control.dart';
 part 'session_detail_attachment_intake.dart';
+part 'session_detail_background.dart';
 part 'session_detail_bootstrap_view.dart';
 part 'session_detail_chat_live.dart';
 part 'session_detail_chrome.dart';
@@ -321,9 +322,6 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
   bool _terminalTabUpdateScheduled = false;
   bool _fileLinkGateProbeScheduled = false;
   _SessionDetailView _view = _SessionDetailView.chat;
-  final GlobalKey _statusTabFlightTargetKey = GlobalKey(
-    debugLabel: 'session-detail-status-flight-target',
-  );
   String? _lastAuthoritativePermissionMode;
   String? _lastAuthoritativeServiceTier;
   bool _permissionModeObserved = false;
@@ -3005,7 +3003,8 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                     restoringDrive:
                         state.driveRestorePhase ==
                         SessionDriveRestorePhase.restoring,
-                    badgeLabel: progressBadge,
+                    // In the chat the same figure stands above the message box.
+                    badgeLabel: readingFile || isSubView ? progressBadge : null,
                     onStatusTap: () => _selectView(_SessionDetailView.status),
                     viewLabel: readingFile
                         ? sidePaneLabel(fileState!.activeFor(_key)!, l10n)
@@ -3122,7 +3121,6 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                                 stagedAttachments: state.stagedAttachments,
                                 archivedLiveState: archivedLiveState,
                                 onArchiveLiveState: _archiveLiveStateItems,
-                                archiveTargetKey: _statusTabFlightTargetKey,
                                 reportView: reportView,
                                 toolsExpanded: _toolsExpanded,
                                 toolExpansionRevision: _toolExpansionRevision,

@@ -762,6 +762,8 @@
   "pending": "Pendiente",
   "liveStateRunningCount": "{count} en ejecución",
   "liveStatePausedCount": "{count} en pausa",
+  "backgroundAgentsCount": "{count, plural, =1{1 agente} other{{count} agentes}}",
+  "backgroundCommandsCount": "{count, plural, =1{1 comando} other{{count} comandos}}",
   "liveStateFailedCount": "{count, plural, =1{1 fallida} other{{count} fallidas}}",
   "liveStateDoneCount": "{count, plural, =1{1 terminada} other{{count} terminadas}}",
   "liveStateFinishedSection": "Terminadas · {count}",

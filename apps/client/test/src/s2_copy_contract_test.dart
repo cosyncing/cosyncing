@@ -191,6 +191,11 @@ const _reviewedLiteralByLocation = <String>{
 
   // Pure dynamic data/technical notation. The words around these values are
   // already supplied by AppLocalizations.
+  'lib/src/features/sessions/detail/session_detail_background.dart::'
+      r'${item.done ?? 0}/$total',
+  // A shell command as the agent ran it.
+  'lib/src/features/sessions/detail/session_detail_live_cards.dart::'
+      r'\$ $command',
   'lib/src/features/sessions/renderers/tool_message_cards.dart::'
       r'+${additions ?? 0} −${deletions ?? 0}',
   'lib/src/features/sessions/renderers/tool_message_cards.dart::'

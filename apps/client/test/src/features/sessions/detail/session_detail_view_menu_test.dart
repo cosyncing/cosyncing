@@ -91,8 +91,12 @@ void main() {
       });
 
       await tester.tap(
+        find.byKey(const ValueKey('session-background-commands')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
         find.byKey(
-          const ValueKey('session-live-strip-archive-activity:cmd:toolu_1'),
+          const ValueKey('session-live-state-dismiss-activity:cmd:toolu_1'),
         ),
       );
       await tester.pumpAndSettle();
