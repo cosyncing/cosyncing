@@ -7,11 +7,14 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
-  TRIAL_FROM: 0.16.6
-  # Empty: put the package built here in place of the installed app.
-  TRIAL_TO: 0.17.0
+  TRIAL_FROM: 0.17.0
+  # Empty: put the package of a rehearsal in place of the installed app.
+  TRIAL_TO: ''
+  TRIAL_PLACED: 0.18.0
+  TRIAL_RUN: 53100655615
 
 jobs:
   upgrade:
@@ -25,7 +28,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, mode: fresh, end: quit }
+          - { os: ubuntu-24.04, mode: upgrade, end: quit }
+          - { os: windows-2025, mode: upgrade, end: quit }
+          - { os: macos-15, mode: upgrade, end: quit }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -36,14 +41,16 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22.14.0
-      - name: Build the package
+      - name: Fetch the package
         if: env.TRIAL_TO == ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p output/client-release
-          gh release download client-v$TRIAL_PLACED --repo cosyncing/cosyncing --dir output/client-release --pattern '*linux-x64.tar.gz' --pattern '*-unsigned.zip'
+          case "$RUNNER_OS" in Linux) part=linux ;; macOS) part=macos ;; Windows) part=windows ;; esac
+          gh run download $TRIAL_RUN --repo cosyncing/cosyncing --name client-rehearsal-build-$TRIAL_RUN-1-$part --dir output/client-release
+          ls output/client-release
           mkdir -p output/built
           case "$RUNNER_OS" in
             Linux) tar -xzf output/client-release/*-linux-x64.tar.gz -C output/built ;;

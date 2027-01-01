@@ -168,6 +168,55 @@ try {
     await stop();
     process.exit(steps.every(s => s.ok) ? 0 : 1);
   }
+  if (Number(from.split('.')[1]) >= 17) {
+    // The installed app is already the new one: it must keep its server, sign-in and settings.
+    const paired = await offer();
+    open('--remote-debugging-port=9333');
+    let view = await page();
+    await until('pairing of the installed app', paired, 60).catch(error => note('installed app took the offer', false, String(error)));
+    await until('connection', () => connected(view), 60).catch(() => 0);
+    const servers = `(async()=>(await window.workspace.list()).map(a=>[a.name,a.origin,!!a.needsSignIn]))()`;
+    await view.run("localStorage.setItem('upgrade-trial','kept')");
+    const before = await view.run(servers);
+    await view.shot('1-installed-app');
+    note('app ' + from + ' is paired and connected', await connected(view), before);
+    if (!built) {
+      const refused = await cosy('update-while-open', 'update', '--yes', '--manifest', manifest);
+      note('update leaves an open app alone', receipt().version === from && /running/i.test(refused.out + refused.err), { exit: refused.code, app: receipt().version, server: (await health().catch(() => ({ version: 'down' }))).version });
+    }
+    // Chromium writes the key for sign-ins a while after the first one was saved.
+    await Bun.sleep(15_000);
+    await end(view);
+    if (built) {
+      rmSync(place, { recursive: true, force: true });
+      const root = join(built, readdirSync(built)[0]!);
+      if (mac) await run('place', ['ditto', root, place]);
+      else cpSync(root, place, { recursive: true });
+      note('new package in place', existsSync(program));
+    } else {
+      const updated = await cosy('update', 'update', '--yes', '--manifest', manifest);
+      await until('server', health, 90);
+      note('update to ' + to, updated.code === 0 && receipt().version === to && (await health()).version === to, { exit: updated.code, app: receipt().version, server: (await health()).version });
+    }
+    for (const name of ['2-updated-app', '3-reopened']) {
+      open('--remote-debugging-port=9333');
+      view = await page();
+      const began = Date.now();
+      await until('connection', () => connected(view), 60).catch(() => 0);
+      const waited = Math.round((Date.now() - began) / 1000);
+      // The whole screen as well: a question of the system is not part of the page.
+      await view.shot(name); await picture(name + '-screen');
+      writeFileSync(join(results, name + '.txt'), clean(await view.text()));
+      note(name + ': connected', await connected(view), { waited, text: clean(await view.text()).slice(0, 160) });
+      const after = await view.run(servers);
+      note(name + ': same server and sign-in', JSON.stringify(after) === JSON.stringify(before), after);
+      note(name + ': settings kept', (await view.run("localStorage.getItem('upgrade-trial')")) === 'kept');
+      const about = await view.run('window.workspace.release.version');
+      note(name + ': version', about === (process.env.TRIAL_PLACED || to), about);
+      await end(view);
+    }
+    process.exit(steps.every(s => s.ok) ? 0 : 1);
+  }
   const taken = await offer();
   open();
   await until('pairing of the previous app', taken, 60).catch(error => note('previous app took the offer', false, String(error)));
