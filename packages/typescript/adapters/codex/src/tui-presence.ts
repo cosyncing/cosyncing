@@ -349,6 +349,23 @@ function deriveRemoteMatch(ourSock: string | undefined, value: string): CodexRem
   return normalized === ourSock ? 'ours' : 'other';
 }
 
+/** When each process table's clock started, in ms, as first worked out. */
+const bootTimes = new Map<string, number>();
+
+/**
+ * The same instant for every scan. Worked out anew, it differs by some ms each time: the uptime has
+ * two decimals and is read a moment after `nowMs`. A terminal that did not change then looked like
+ * a new one in every scan, and every session was derived again. More than a second is a clock that
+ * was set.
+ */
+function bootTimeMs(procRoot: string, uptimeSec: number, nowMs: number): number {
+  const measured = nowMs - uptimeSec * 1000;
+  const known = bootTimes.get(procRoot);
+  if (known !== undefined && Math.abs(known - measured) <= 1000) return known;
+  bootTimes.set(procRoot, measured);
+  return measured;
+}
+
 function processStartedAtMs(procRoot: string, pid: string, nowMs: number): number | undefined {
   try {
     const stat = readFileSync(`${procRoot}/${pid}/stat`, 'utf8');
@@ -358,7 +375,7 @@ function processStartedAtMs(procRoot: string, pid: string, nowMs: number): numbe
     if (!Number.isFinite(startTicks)) return undefined;
     const uptimeSec = Number(readFileSync(`${procRoot}/uptime`, 'utf8').split(' ')[0]);
     if (!Number.isFinite(uptimeSec)) return undefined;
-    return nowMs - (uptimeSec - startTicks / 100) * 1000;
+    return bootTimeMs(procRoot, uptimeSec, nowMs) + startTicks * 10;
   } catch {
     return undefined;
   }
