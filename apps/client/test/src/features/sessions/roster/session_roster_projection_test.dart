@@ -312,14 +312,15 @@ void main() {
         reason: '${span.kind.name} ${span.from} ${span.to}',
       );
     }
-    // Each choice counts what it would keep beside the others.
+    // A state counts under the chosen agent, an agent under the chosen states.
     final counts = countRosterSessions(
       [recent, old],
       preferences: const SessionVisibilityPreferences(),
       filters: const SessionRosterFilters(tools: {'claude'}),
       now: now,
     );
-    expect(counts.statuses, {SessionStatus.working: 1, SessionStatus.idle: 1});
+    expect(counts.kept, 1);
+    expect(counts.statuses, {SessionStatus.idle: 1});
     expect(counts.tools, {'codex': 1, 'claude': 1});
   });
 

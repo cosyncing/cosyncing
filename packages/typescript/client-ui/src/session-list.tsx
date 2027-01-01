@@ -135,11 +135,19 @@ export function VirtualRows<T>({ className, label, rows, rowKey, estimate, scale
 export const ownSessions = (lineage: Map<string, RosterNode>, visibility: Visibility) => [...lineage.values()]
   .filter(n => !n.parent && n.session.origin !== 'subagent' && sessionVisible(n.session, visibility));
 
+const finds = ({ session: s, status }: RosterNode, text: string) =>
+  [s.title, s.id, s.cwd, project(s), s.tool, status].some(term => term?.toLowerCase().includes(text));
+// What the filter menu counts: a session once, whatever its subagents add.
+export function filterRows(nodes: Map<string, RosterNode>, visibility: Visibility, query: string) {
+  const text = query.trim().toLowerCase();
+  return [...nodes.values()].filter(node => !node.parent && sessionVisible(node.session, visibility) && (!text || finds(node, text)))
+    .map(({ session: s, status }) => ({ tool: s.tool, status, at: s.updatedAt ?? s.createdAt ?? 0 }));
+}
+
 export function groupRoster(nodes: Map<string, RosterNode>, visibility: Visibility, query: string, criteria: Criteria, pins: Pin[]) {
   const lower = query.trim().toLowerCase();
   const [start, end] = span(criteria);
   const timed = start > 0 || end < Infinity;
-  const matches = (...terms: (string | undefined)[]) => terms.some(term => term?.toLowerCase().includes(lower));
   const pinned = new Map<string, RosterNode[]>(pins.map(pin => [pinKey(pin), []]));
   const groups = new Map<string, RosterNode[]>();
   const kept = new Set<RosterNode>();
@@ -156,7 +164,7 @@ export function groupRoster(nodes: Map<string, RosterNode>, visibility: Visibili
       const at = s.updatedAt ?? s.createdAt ?? 0;
       if (criteria.status.length && !criteria.status.includes(status) || criteria.agent.length && !criteria.agent.includes(s.tool) || timed && !(at >= start && at < end)) continue;
     }
-    if (lower && !matches(s.title, s.id, s.cwd, project(s), s.tool, status)) continue;
+    if (lower && !finds(node, lower)) continue;
     for (let n: RosterNode | undefined = node; n && !kept.has(n); n = pinned.has(n.key) ? undefined : n.parent) kept.add(n);
   }
   for (const node of nodes.values()) {
@@ -175,7 +183,7 @@ export function groupRoster(nodes: Map<string, RosterNode>, visibility: Visibili
     if (!under) groups.set(name, group);
   }
   // A project without recent sessions stays, so a new one can start there.
-  for (const pin of pins) if (lower && !pinned.get(pinKey(pin))!.length && !(pin.kind === 'project' && matches(pin.path))) pinned.delete(pinKey(pin));
+  for (const pin of pins) if (lower && !pinned.get(pinKey(pin))!.length && !(pin.kind === 'project' && pin.path.toLowerCase().includes(lower))) pinned.delete(pinKey(pin));
   return { groups, kept, pinned };
 }
 

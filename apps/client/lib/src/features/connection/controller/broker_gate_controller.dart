@@ -1,13 +1,17 @@
 import 'dart:async';
+import 'dart:math';
 
+import 'package:broker_client_flutter/broker_client_flutter.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_credential.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
+import 'package:cosyncing_client/src/features/connection/controller/broker_route_coordinator.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_http_transport.dart';
 import 'package:cosyncing_client/src/features/connection/model/broker_auth_probe.dart';
 import 'package:cosyncing_client/src/features/connection/model/broker_gate_state.dart';
 import 'package:cosyncing_client/src/features/connection/model/broker_route_context.dart';
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/sessions/detail/session_notification_hooks.dart';
 import 'package:cosyncing_client/src/platform/clock/app_clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +32,10 @@ final brokerAuthProbeProvider = Provider<BrokerAuthProbe>(
 /// active profile changes so saving a token or pairing a device immediately
 /// re-opens the gate.
 ///
+/// Nobody has to ask again for a server that was only out of reach for a
+/// moment, as it is for a phone whose network is still waking up: while the
+/// verdict is "can't reach", the gate repeats its question by itself.
+///
 /// See `docs/architecture/client-ui.md`.
 class BrokerGateController extends AsyncNotifier<BrokerGateState> {
   int _generation = 0;
@@ -45,6 +53,13 @@ class BrokerGateController extends AsyncNotifier<BrokerGateState> {
   /// Shortest gap between two re-probes started by refused requests.
   static const Duration unauthorizedReprobeCooldown = Duration(minutes: 5);
 
+  /// How often one check starts over because the network changed under it.
+  static const int _networkRestarts = 3;
+
+  Timer? _recheck;
+  int _rechecks = 0;
+  bool _foreground = true;
+
   @override
   Future<BrokerGateState> build() {
     final profile = ref.watch(activeBrokerProfileProvider);
@@ -54,8 +69,96 @@ class BrokerGateController extends AsyncNotifier<BrokerGateState> {
         .read(brokerUnauthorizedSignalProvider)
         .reports
         .listen((source) => unawaited(_onUnauthorized(source)));
-    ref.onDispose(subscription.cancel);
-    return _evaluate(profile);
+    final lifecycle = ref.watch(sessionNotificationLifecycleMonitorProvider);
+    _foreground = lifecycle.currentState == BrokerAppLifecycleState.resumed;
+    final visibility = lifecycle.stateChanges.listen((next) {
+      _foreground = next == BrokerAppLifecycleState.resumed;
+      _recheck?.cancel();
+      if (_foreground) _recheckSoon();
+    });
+    ref
+      ..onDispose(subscription.cancel)
+      ..onDispose(visibility.cancel)
+      ..onDispose(() => _recheck?.cancel());
+    _rechecks = 0;
+    if (profile?.incarnationId != null) {
+      // The routes know first that the network changed or that an address
+      // answers again.
+      (int, bool) reach(BrokerRouteCoordinator routes) => (
+        routes.networkGeneration,
+        routes.status(profile!)?.phase == BrokerRoutePhase.connected,
+      );
+      ref.listen(brokerRouteCoordinatorProvider.select(reach), (before, now) {
+        if (now.$2 || before?.$1 != now.$1) _recheckSoon();
+      });
+    }
+    final generation = _generation;
+    return _evaluate(profile).then((verdict) {
+      if (generation == _generation) _follow(verdict);
+      return verdict;
+    });
+  }
+
+  /// Repeats the question after a "can't reach", less and less often.
+  void _follow(BrokerGateState? verdict) {
+    _recheck?.cancel();
+    if (verdict?.status != BrokerGateStatus.unreachable) {
+      _rechecks = 0;
+      return;
+    }
+    if (!_foreground) return;
+    _recheck = Timer(
+      Duration(seconds: min(30, 2 << min(_rechecks++, 4))),
+      () => unawaited(_askAgain()),
+    );
+  }
+
+  /// Something changed that may have brought the server back.
+  void _recheckSoon() {
+    if (state.valueOrNull?.status != BrokerGateStatus.unreachable) return;
+    _rechecks = 0;
+    unawaited(_askAgain());
+  }
+
+  /// The card stays as it is until the answer is there.
+  Future<void> _askAgain() async {
+    _recheck?.cancel();
+    if (state.isLoading || !_foreground) return;
+    final profile = ref.read(activeBrokerProfileProvider);
+    final source = _BrokerGateSource.of(profile);
+    final generation = ++_generation;
+    final result = await AsyncValue.guard(() => _evaluate(profile));
+    if (!_canPublish(source, generation)) return;
+    _publish(result, recovered: result.valueOrNull?.isConnected ?? false);
+  }
+
+  void _publish(AsyncValue<BrokerGateState> result, {required bool recovered}) {
+    state = result;
+    _follow(result.valueOrNull);
+    // A successful recovery on the same selected server must also rebuild the
+    // authenticated client. Capability readers such as Sessions readiness
+    // depend on that provider and therefore retry without a profile switch.
+    if (recovered) ref.invalidate(brokerClientProvider);
+  }
+
+  /// A network change ends every connection of the check it overtakes. That
+  /// says nothing about the server, so the check starts over.
+  Future<BrokerGateState> _evaluate(BrokerProfile? profile) async {
+    if (profile?.incarnationId == null) return _evaluateOnce(profile);
+    for (var restarts = 0; ; restarts++) {
+      final network = ref
+          .read(brokerRouteCoordinatorProvider)
+          .networkGeneration;
+      final verdict = await _evaluateOnce(profile);
+      if (verdict.status != BrokerGateStatus.unreachable ||
+          restarts == _networkRestarts ||
+          _BrokerGateSource.of(ref.read(activeBrokerProfileProvider)) !=
+              _BrokerGateSource.of(profile) ||
+          network ==
+              ref.read(brokerRouteCoordinatorProvider).networkGeneration) {
+        return verdict;
+      }
+    }
   }
 
   /// A request the app sent with the active server's credential came back
@@ -81,10 +184,10 @@ class BrokerGateController extends AsyncNotifier<BrokerGateState> {
     final result = await AsyncValue.guard(() => _evaluate(profile));
     if (!_canPublish(source, generation)) return;
     if (result.valueOrNull?.isConnected ?? false) return;
-    state = result;
+    _publish(result, recovered: false);
   }
 
-  Future<BrokerGateState> _evaluate(BrokerProfile? profile) async {
+  Future<BrokerGateState> _evaluateOnce(BrokerProfile? profile) async {
     if (profile == null) {
       return const BrokerGateState.unselected();
     }
@@ -156,18 +259,17 @@ class BrokerGateController extends AsyncNotifier<BrokerGateState> {
     final source = _BrokerGateSource.of(profile);
     final generation = ++_generation;
     _lastReprobeAt = null;
+    _recheck?.cancel();
+    _rechecks = 0;
     state = const AsyncValue<BrokerGateState>.loading();
     final result = await AsyncValue.guard(() => _evaluate(profile));
     if (!_canPublish(source, generation)) return;
-    state = result;
-
-    // A successful recovery on the same selected server must also rebuild the
-    // authenticated client. Capability readers such as Sessions readiness
-    // depend on that provider and therefore retry without a profile switch.
-    if (!(previous?.isConnected ?? false) &&
-        (result.valueOrNull?.isConnected ?? false)) {
-      ref.invalidate(brokerClientProvider);
-    }
+    _publish(
+      result,
+      recovered:
+          !(previous?.isConnected ?? false) &&
+          (result.valueOrNull?.isConnected ?? false),
+    );
   }
 
   bool _canPublish(_BrokerGateSource? source, int generation) =>

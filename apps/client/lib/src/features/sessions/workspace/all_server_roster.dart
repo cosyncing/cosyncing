@@ -490,6 +490,7 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
           counts: (filters) {
             final statuses = <SessionStatus, int>{};
             final tools = <String, int>{};
+            var kept = 0;
             for (final (sessions, term) in counted) {
               final part = countRosterSessions(
                 sessions,
@@ -497,6 +498,7 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
                 filters: filters.copyWith(query: term),
                 now: now,
               );
+              kept += part.kept;
               for (final MapEntry(:key, :value) in part.statuses.entries) {
                 statuses[key] = (statuses[key] ?? 0) + value;
               }
@@ -504,7 +506,7 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
                 tools[key] = (tools[key] ?? 0) + value;
               }
             }
-            return (statuses: statuses, tools: tools);
+            return (kept: kept, statuses: statuses, tools: tools);
           },
           searchController: _search,
           searchFocusNode: widget.searchFocusNode,
