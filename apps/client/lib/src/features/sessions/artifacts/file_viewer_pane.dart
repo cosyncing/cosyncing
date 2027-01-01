@@ -855,34 +855,36 @@ class _FileViewerPaneState extends State<FileViewerPane> {
       ];
     }
     return [
-      PopupMenuButton<VoidCallback>(
+      ActionMenuButton(
         key: const Key('file-viewer-more'),
         tooltip: l10n.fileViewerMoreActions,
-        icon: Icon(Icons.more_horiz, size: 16, color: tokens.textSecondary),
+        icon: StrokeIcon(
+          StrokeGlyph.more,
+          size: 16,
+          color: tokens.textSecondary,
+        ),
         style: IconButton.styleFrom(
           padding: EdgeInsets.zero,
           minimumSize: const Size.square(40),
           maximumSize: const Size.square(40),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
-        // The callback runs after the menu route has popped, from this
-        // pane's own state, so it never acts through a disposed menu context.
-        onSelected: (run) => run(),
-        itemBuilder: (context) => [
+        heading: MenuHeading(
+          title: content.displayName,
+          detail: content.path,
+          leading: const StrokeIcon(StrokeGlyph.file),
+        ),
+        actions: () => [
           for (final action in actions)
-            PopupMenuItem<VoidCallback>(
+            MenuAction(
               key: Key('file-viewer-menu-${action.key}'),
-              value: action.run,
-              enabled: !action.busy,
-              child: ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(
-                  action.busy ? Icons.hourglass_top : action.icon,
-                  size: 18,
-                ),
-                title: Text(action.label),
-              ),
+              glyph: switch (action.key) {
+                'copy' => StrokeGlyph.copy,
+                'download' => StrokeGlyph.download,
+                _ => StrokeGlyph.open,
+              },
+              label: action.label,
+              onSelected: action.busy ? null : action.run,
             ),
         ],
       ),

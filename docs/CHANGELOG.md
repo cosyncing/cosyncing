@@ -11,6 +11,17 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Changed
+
+- On a phone, every small menu is now a sheet from the bottom with symbols and rows
+  for a thumb: the session's **⋯**, a held tab, session or project, the message box,
+  a server's addresses and the rest. A session's sheet also changes the view, shows
+  how full the context is, renames and pins, and its details are one tap further.
+  Menus in wide windows and under a mouse stay where the pointer is.
+- On a phone, the list of open files shows each file with its folder, a pin and a
+  cross. **Close all** leaves pinned files open. The **⋯** behind the tabs is gone:
+  what it offered is in the sheet of a tab and of the session.
+
 ### Fixed
 
 - On a Mac, the desktop app asks for your login password one last time after the

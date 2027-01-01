@@ -127,28 +127,27 @@ class _ConversationTurnFooter extends ConsumerWidget {
             if (activeHere)
               SizedBox.square(
                 dimension: 40,
-                child: PopupMenuButton<double>(
+                child: ActionMenuButton(
                   key: const Key('conversation-turn-read-aloud-rate'),
                   tooltip: l10n.readAloudSpeed,
-                  initialValue: readAloud.rate,
-                  onSelected: (rate) => unawaited(
-                    ref
-                        .read(readAloudControllerProvider.notifier)
-                        .setRate(rate),
-                  ),
-                  itemBuilder: (context) => [
+                  style: IconButton.styleFrom(padding: EdgeInsets.zero),
+                  heading: MenuHeading(title: l10n.readAloudSpeed),
+                  actions: () => [
                     for (final rate in kReadAloudRates)
-                      PopupMenuItem(
-                        value: rate,
-                        child: Text(formatReadAloudRate(rate)),
+                      MenuAction(
+                        label: formatReadAloudRate(rate),
+                        chosen: rate == readAloud.rate,
+                        onSelected: () => unawaited(
+                          ref
+                              .read(readAloudControllerProvider.notifier)
+                              .setRate(rate),
+                        ),
                       ),
                   ],
-                  child: Center(
-                    child: Text(
-                      formatReadAloudRate(readAloud.rate),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                  icon: Text(
+                    formatReadAloudRate(readAloud.rate),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ),

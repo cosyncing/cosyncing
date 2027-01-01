@@ -2624,6 +2624,8 @@
     }
   },
   "conversationEnhancementMore": "更多输入操作",
+  "sessionSheetContext": "上下文 {percent}%",
+  "sessionSheetFolder": "文件夹",
   "conversationEnhancementDetails": "会话详情",
   "conversationEnhancementLastKnown": "上次已知数据：{reading}",
   "@conversationEnhancementLastKnown": {
@@ -2712,6 +2714,8 @@
   },
   "workspaceOpenBeside": "在旁边打开",
   "workspaceOpenBelow": "在下方打开",
+  "workspaceOpenAnotherBeside": "在旁边打开另一个会话",
+  "workspaceOpenAnotherBelow": "在下方打开另一个会话",
   "workspaceMoveAcross": "移到另一侧",
   "workspaceOneSide": "恢复为一侧",
   "workspaceOtherSide": "显示另一侧",
@@ -2843,7 +2847,6 @@
   "workspaceCostUsd": "费用 · USD",
   "filePin": "固定文件",
   "fileUnpin": "取消固定文件",
-  "fileManage": "管理文件",
   "fileLimitReached": "已达到文件上限。请先关闭不需要的文件。",
   "toolsHideDefault": "默认隐藏工具调用",
   "toolsHideDefaultHint": "适用于此设备上使用默认设置的会话。每个会话可单独覆盖。",
@@ -2882,12 +2885,10 @@
       }
     }
   },
+  "fileOpenFiles": "打开的文件",
+  "fileCloseAll": "全部关闭",
+  "fileAllOfSession": "此会话的所有文件",
   "filePinned": "已固定",
-  "fileOtherOpen": "其他已打开文件",
-  "fileCloseOthers": "关闭其他未固定文件",
-  "fileCloseUnpinned": "关闭所有未固定文件",
-  "fileMoveEarlier": "向前移动",
-  "fileMoveLater": "向后移动",
   "fileViewerRenderedFailed": "预览不可用，已显示源文件。",
   "transcriptPeerMessageFrom": "来自{name}的消息",
   "transcriptPeerReportFrom": "来自{name}的报告",

@@ -75,7 +75,7 @@ class OpenSessionsTabStrip extends ConsumerStatefulWidget {
   final OpenSessionsSplitButton? splitButton;
 
   /// What a tab's menu offers besides Rename.
-  final List<SessionMenuEntry> Function(SessionRef)? tabMenu;
+  final List<MenuAction> Function(SessionRef)? tabMenu;
 
   /// Follows a tab moved out of the strip.
   final WorkspaceTabPull Function(SessionRef)? pull;
@@ -209,7 +209,9 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
     }
     final tokens = context.tokens;
     final l10n = AppLocalizations.of(context);
-    final compact = WindowSizeClass.of(context) != WindowSizeClass.expanded;
+    final size = WindowSizeClass.of(context);
+    final compact = size != WindowSizeClass.expanded;
+    final phone = size == WindowSizeClass.compact;
     final split = widget.splitButton;
     final closeAll = refs.isEmpty ? null : widget.onCloseAll;
     final buttonStyle = compact
@@ -323,7 +325,7 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                                           entries:
                                               widget.tabMenu?.call(ref) ??
                                               const [],
-                                          position: position,
+                                          pointer: phone ? null : position,
                                         ),
                                       ),
                                       pull: widget.pull?.call(ref),
@@ -397,7 +399,9 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                   icon: StrokeIcon(StrokeGlyph.close, size: compact ? 18 : 16),
                 ),
               ),
-            if (split != null && (split.always || !compact))
+            // A strip as narrow as a phone leaves its room to the tabs. Their
+            // menus and the session's offer the same.
+            if (split != null && (split.always || !phone))
               IconButton(
                 key: const Key('workspace-split-button'),
                 style: buttonStyle,
@@ -405,29 +409,7 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                 onPressed: split.onPressed,
                 icon: StrokeIcon(StrokeGlyph.split, size: compact ? 18 : 16),
               ),
-            if (compact && split != null && !split.always)
-              // A narrow strip leaves its room to the tabs.
-              PopupMenuButton<VoidCallback>(
-                key: const Key('workspace-tabs-menu'),
-                style: buttonStyle,
-                tooltip: l10n.conversationEnhancementMore,
-                icon: const StrokeIcon(StrokeGlyph.more),
-                onSelected: (act) => act(),
-                itemBuilder: (context) => [
-                  PopupMenuItem(
-                    key: const Key('workspace-split-button'),
-                    value: split.onPressed,
-                    child: Text(split.label),
-                  ),
-                  if (closeAll != null)
-                    PopupMenuItem(
-                      key: const Key('workspace-close-all-tabs'),
-                      value: closeAll,
-                      child: Text(l10n.workspaceCloseAllTabs),
-                    ),
-                ],
-              )
-            else if (closeAll != null)
+            if (closeAll != null && !phone)
               IconButton(
                 key: const Key('workspace-close-all-tabs'),
                 style: buttonStyle,
@@ -633,7 +615,7 @@ class _Tab extends StatelessWidget {
 
   /// The strip's width.
   final double width;
-  final List<SessionMenuEntry> Function(SessionRef)? menu;
+  final List<MenuAction> Function(SessionRef)? menu;
   final bool grouped;
 
   /// Whether no other tab needs room beside this one.

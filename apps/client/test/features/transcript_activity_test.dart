@@ -195,8 +195,9 @@ void main() {
     expect(strip('cmd:done'), findsNothing);
     expect(strip('agent:live'), findsNothing);
     await app.tapKey('session-detail-information');
-    expect(find.byType(Dialog), findsOneWidget);
-    expect(find.byType(BottomSheet), findsNothing);
+    // On a phone the details are a page of the session's sheet.
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byKey(const Key('session-sheet-back')), findsOneWidget);
     await app.dismissModal();
   });
 

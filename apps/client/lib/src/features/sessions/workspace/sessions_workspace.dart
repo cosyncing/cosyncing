@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/shortcuts/app_shortcuts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
@@ -14,8 +15,8 @@ import 'package:cosyncing_client/src/features/sessions/list/open_sessions_split.
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_tab_strip.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_place_menu.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
-import 'package:cosyncing_client/src/features/sessions/list/session_rename_region.dart';
 import 'package:cosyncing_client/src/features/sessions/list/sessions_empty_state.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_surface.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';

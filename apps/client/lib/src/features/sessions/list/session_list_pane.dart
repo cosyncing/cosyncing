@@ -220,7 +220,7 @@ class SessionListPane extends ConsumerStatefulWidget {
   final ValueChanged<SessionInfo> onOpen;
 
   /// More entries for a session's menu.
-  final List<SessionMenuEntry> Function(SessionInfo)? rowMenu;
+  final List<MenuAction> Function(SessionInfo)? rowMenu;
 
   /// Where the saved project and child-subtree choices live. An owner whose
   /// pane is rebuilt while the workspace lives on — the phone drawer — passes
@@ -1511,149 +1511,52 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
     return () => toggleRosterPin(context, pins, project);
   }
 
-  Future<void> _showMenuAt(Offset position) async {
+  Future<void> _openActions({Offset? at}) {
     final l10n = AppLocalizations.of(context);
     final hideDisabled = widget.hideDisabledReason();
-    final tokens = context.tokens;
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final cwd = widget.group.cwd;
-    final action = await showMenu<VoidCallback>(
-      context: context,
-      position: RelativeRect.fromRect(
-        position & const Size(1, 1),
-        Offset.zero & overlay.size,
+    final group = widget.group;
+    final cwd = group.cwd;
+    return showActionMenu(
+      context,
+      pointer: at,
+      heading: MenuHeading(
+        title: group.label,
+        detail: cwd,
+        detailKey: ValueKey('project-path-${group.key}'),
+        detailInPopup: true,
+        leading: const StrokeIcon(StrokeGlyph.folder),
       ),
-      items: [
-        if (cwd != null)
-          PopupMenuItem<VoidCallback>(
-            enabled: false,
-            height: 32,
-            child: Text(
-              cwd,
-              key: ValueKey('project-path-${widget.group.key}'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: tokens.textTertiary,
-              ),
-            ),
-          ),
+      actions: [
         if (cwd != null && widget.pins != null)
-          PopupMenuItem<VoidCallback>(
-            value: _togglePin,
-            child: Text(_pinLabel(l10n)),
+          MenuAction(
+            glyph: StrokeGlyph.pin,
+            label: _pinLabel(l10n),
+            onSelected: _togglePin,
           ),
         if (widget.onNew case final onNew?)
-          PopupMenuItem<VoidCallback>(
-            key: ValueKey('project-menu-new-${widget.group.key}'),
-            value: onNew,
-            child: Text(l10n.sessionRosterNewInProject(widget.group.label)),
+          MenuAction(
+            key: ValueKey('project-menu-new-${group.key}'),
+            glyph: StrokeGlyph.plus,
+            label: l10n.sessionRosterNewInProject(group.label),
+            onSelected: onNew,
           ),
         if (widget.onRename case final onRename?)
-          PopupMenuItem<VoidCallback>(
-            key: ValueKey('project-menu-rename-${widget.group.key}'),
-            value: onRename,
-            child: Text(l10n.sessionProjectRename),
+          MenuAction(
+            key: ValueKey('project-menu-rename-${group.key}'),
+            glyph: StrokeGlyph.edit,
+            label: l10n.sessionProjectRename,
+            onSelected: onRename,
           ),
-        if (widget.onToggleHidden != null)
-          PopupMenuItem<VoidCallback>(
-            key: ValueKey('project-menu-hide-${widget.group.key}'),
-            value: widget.onToggleHidden,
-            enabled: hideDisabled == null,
-            child: Tooltip(
-              message: hideDisabled ?? '',
-              child: Text(_hideLabel(l10n)),
-            ),
+        if (widget.onToggleHidden case final toggle?)
+          MenuAction(
+            key: ValueKey('project-menu-hide-${group.key}'),
+            glyph: widget.hidden ? StrokeGlyph.show : StrokeGlyph.hide,
+            label: _hideLabel(l10n),
+            note: hideDisabled,
+            onSelected: hideDisabled == null ? toggle : null,
           ),
       ],
     );
-    if (mounted) action?.call();
-  }
-
-  Future<void> _showSheet() async {
-    final l10n = AppLocalizations.of(context);
-    final hideDisabled = widget.hideDisabledReason();
-    final tokens = context.tokens;
-    final cwd = widget.group.cwd;
-    final togglePin = cwd != null && widget.pins != null ? _togglePin : null;
-    final action = await showModalBottomSheet<VoidCallback>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          key: ValueKey('project-sheet-${widget.group.key}'),
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.group.label,
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  if (cwd != null)
-                    Text(
-                      cwd,
-                      key: ValueKey('project-path-${widget.group.key}'),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: tokens.textSecondary,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (togglePin != null)
-              ListTile(
-                leading: const Icon(Icons.push_pin_outlined, size: 20),
-                title: Text(_pinLabel(l10n)),
-                onTap: () => Navigator.of(context).pop<VoidCallback>(togglePin),
-              ),
-            if (widget.onNew case final onNew?)
-              ListTile(
-                key: ValueKey('project-menu-new-${widget.group.key}'),
-                leading: const StrokeIcon(StrokeGlyph.plus),
-                title: Text(l10n.sessionRosterNewInProject(widget.group.label)),
-                onTap: () => Navigator.of(context).pop(onNew),
-              ),
-            if (widget.onRename case final onRename?)
-              ListTile(
-                key: ValueKey('project-menu-rename-${widget.group.key}'),
-                leading: const Icon(Icons.edit_outlined, size: 18),
-                title: Text(l10n.sessionProjectRename),
-                onTap: () => Navigator.of(context).pop(onRename),
-              ),
-            if (widget.onToggleHidden != null)
-              ListTile(
-                key: ValueKey('project-menu-hide-${widget.group.key}'),
-                leading: Icon(
-                  sessionVisibilityIcon(hidden: widget.hidden),
-                  size: 18,
-                ),
-                title: Text(_hideLabel(l10n)),
-                subtitle: hideDisabled == null ? null : Text(hideDisabled),
-                enabled: hideDisabled == null,
-                onTap: () => Navigator.of(context).pop(widget.onToggleHidden),
-              ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-    if (mounted) action?.call();
-  }
-
-  void _openActions({Offset? at}) {
-    if (at != null) {
-      unawaited(_showMenuAt(at));
-      return;
-    }
-    final box = context.findRenderObject() as RenderBox?;
-    if (box == null) return;
-    unawaited(_showMenuAt(box.localToGlobal(box.size.bottomLeft(Offset.zero))));
   }
 
   @override
@@ -1790,8 +1693,7 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                   borderRadius: radius,
                   hoverColor: tokens.sidebarFill,
                   onTap: widget.onToggleCollapsed,
-                  onLongPress: () =>
-                      touch ? unawaited(_showSheet()) : _openActions(),
+                  onLongPress: () => unawaited(_openActions()),
                   onHover: (hovered) => setState(() => _hovered = hovered),
                   onFocusChange: (focused) =>
                       setState(() => _focused = focused),
@@ -1849,7 +1751,7 @@ class _SessionRow extends StatelessWidget {
   final bool selected;
   final SessionInfo? parent;
   final VoidCallback onTap;
-  final List<SessionMenuEntry> Function(SessionInfo)? menu;
+  final List<MenuAction> Function(SessionInfo)? menu;
   final void Function(SessionInfo parent, {required bool revealed})
   onToggleChildren;
   final String Function(int epochMs) relativeTimeFor;

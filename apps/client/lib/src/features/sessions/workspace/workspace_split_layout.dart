@@ -1,4 +1,5 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -141,3 +142,17 @@ String openBesideLabel(AppLocalizations l10n, WorkspaceSplitWay way) =>
     way == WorkspaceSplitWay.beside
     ? l10n.workspaceOpenBeside
     : l10n.workspaceOpenBelow;
+
+/// Opens a session in the other place, from its menu.
+MenuAction openBesideAction(
+  AppLocalizations l10n,
+  WorkspaceSplitWay way,
+  VoidCallback act,
+) => MenuAction(
+  key: const Key('session-menu-beside'),
+  glyph: way == WorkspaceSplitWay.beside
+      ? StrokeGlyph.split
+      : StrokeGlyph.splitBelow,
+  label: openBesideLabel(l10n, way),
+  onSelected: act,
+);

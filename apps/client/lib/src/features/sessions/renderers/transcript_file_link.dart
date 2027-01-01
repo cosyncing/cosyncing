@@ -42,7 +42,7 @@ class _TranscriptLinkBase extends StatefulWidget {
   final String? tooltip;
 
   /// Right-click, long-press, or the context-menu key, in global coordinates.
-  final void Function(Offset globalPosition)? onSecondary;
+  final void Function(Offset? pointer)? onSecondary;
 
   @override
   State<_TranscriptLinkBase> createState() => _TranscriptLinkBaseState();
@@ -51,8 +51,8 @@ class _TranscriptLinkBase extends StatefulWidget {
 class _TranscriptLinkBaseState extends State<_TranscriptLinkBase> {
   bool _focused = false;
 
-  void _onSecondary(Offset globalPosition) {
-    widget.onSecondary?.call(globalPosition);
+  void _onSecondary(Offset? pointer) {
+    widget.onSecondary?.call(pointer);
   }
 
   @override
@@ -100,7 +100,7 @@ class _TranscriptLinkBaseState extends State<_TranscriptLinkBase> {
               : (details) => _onSecondary(details.globalPosition),
           onLongPressStart: widget.onSecondary == null
               ? null
-              : (details) => _onSecondary(details.globalPosition),
+              : (_) => _onSecondary(null),
           child: content,
         ),
       ),
@@ -208,10 +208,10 @@ class _TranscriptFileLink extends StatelessWidget {
       semanticsLabel: l10n.transcriptFileLinkSemantics(reference.displayPath),
       tooltip: reference.displayPath,
       onActivate: () => open(reference),
-      onSecondary: (position) => unawaited(
+      onSecondary: (pointer) => unawaited(
         _showTranscriptFileLinkMenu(
           context: context,
-          position: position,
+          pointer: pointer,
           reference: reference,
           onOpenFolder: resolveMention
               ? scope.onFindParent == null
@@ -314,14 +314,6 @@ class _TranscriptLinkLabelState extends State<_TranscriptLinkLabel> {
   }
 }
 
-enum _TranscriptFileLinkAction {
-  /// Copy the path exactly as the agent recorded it.
-  copyPath,
-
-  /// Open the containing directory in the Files surface.
-  openFolder,
-}
-
 /// The Flutter-drawn secondary menu for one file link.
 ///
 /// Deliberately short. "Copy workspace-relative path" is absent because the
@@ -333,51 +325,39 @@ enum _TranscriptFileLinkAction {
 /// the link lands on already offers it per entry.
 Future<void> _showTranscriptFileLinkMenu({
   required BuildContext context,
-  required Offset position,
+  required Offset? pointer,
   required SessionFileReference reference,
   required VoidCallback? onOpenFolder,
 }) async {
   final l10n = AppLocalizations.of(context);
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final copied = l10n.transcriptFileLinkPathCopied;
-  final size = MediaQuery.sizeOf(context);
-  final action = await showMenu<_TranscriptFileLinkAction>(
-    context: context,
-    position: RelativeRect.fromLTRB(
-      position.dx,
-      position.dy,
-      size.width - position.dx,
-      size.height - position.dy,
+  await showActionMenu(
+    context,
+    pointer: pointer,
+    heading: MenuHeading(
+      title: reference.displayPath.split(RegExp(r'[/\\]')).last,
+      detail: reference.displayPath,
+      leading: const StrokeIcon(StrokeGlyph.file),
     ),
-    items: [
-      PopupMenuItem(
-        value: _TranscriptFileLinkAction.copyPath,
-        child: ListTile(
-          key: const Key('transcript-file-link-copy-path'),
-          dense: true,
-          leading: const Icon(Icons.copy_outlined),
-          title: Text(l10n.transcriptFileLinkCopyPath),
-        ),
+    actions: [
+      MenuAction(
+        key: const Key('transcript-file-link-copy-path'),
+        glyph: StrokeGlyph.copy,
+        label: l10n.transcriptFileLinkCopyPath,
+        onSelected: () async {
+          await Clipboard.setData(ClipboardData(text: reference.displayPath));
+          messenger?.showSnackBar(
+            SnackBar(content: Text(l10n.transcriptFileLinkPathCopied)),
+          );
+        },
       ),
       if (onOpenFolder != null)
-        PopupMenuItem(
-          value: _TranscriptFileLinkAction.openFolder,
-          child: ListTile(
-            key: const Key('transcript-file-link-open-folder'),
-            dense: true,
-            leading: const Icon(Icons.folder_open_outlined),
-            title: Text(l10n.transcriptFileLinkOpenFolder),
-          ),
+        MenuAction(
+          key: const Key('transcript-file-link-open-folder'),
+          glyph: StrokeGlyph.folder,
+          label: l10n.transcriptFileLinkOpenFolder,
+          onSelected: onOpenFolder,
         ),
     ],
   );
-  switch (action) {
-    case _TranscriptFileLinkAction.copyPath:
-      await Clipboard.setData(ClipboardData(text: reference.displayPath));
-      messenger?.showSnackBar(SnackBar(content: Text(copied)));
-    case _TranscriptFileLinkAction.openFolder:
-      onOpenFolder?.call();
-    case null:
-      break;
-  }
 }

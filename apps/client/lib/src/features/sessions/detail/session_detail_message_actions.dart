@@ -439,8 +439,6 @@ class _TranscriptArtifactDownloadAction extends ConsumerWidget {
   }
 }
 
-enum _MessageContextAction { copy, fork, details, readAloud }
-
 final class _TranscriptSelectionMessage {
   const _TranscriptSelectionMessage({
     required this.message,
@@ -608,70 +606,38 @@ class _MessageContextRegionState extends ConsumerState<_MessageContextRegion> {
     );
   }
 
-  Future<void> _showMenu(BuildContext context, Offset position) async {
+  Future<void> _showMenu(BuildContext context, Offset position) {
     final messageId = message.id;
     final l10n = AppLocalizations.of(context);
-    final action = await showMenu<_MessageContextAction>(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        MediaQuery.sizeOf(context).width - position.dx,
-        MediaQuery.sizeOf(context).height - position.dy,
-      ),
-      items: [
-        PopupMenuItem(
-          value: _MessageContextAction.copy,
-          child: ListTile(
-            dense: true,
-            leading: const Icon(Icons.copy_outlined),
-            title: Text(l10n.copyText),
-          ),
+    return showActionMenu(
+      context,
+      pointer: position,
+      actions: [
+        MenuAction(
+          glyph: StrokeGlyph.copy,
+          label: l10n.copyText,
+          onSelected: () => unawaited(_copyText(context)),
         ),
         if (widget.canFork && messageId != null && messageId.isNotEmpty)
-          PopupMenuItem(
-            value: _MessageContextAction.fork,
-            child: ListTile(
-              dense: true,
-              leading: const Icon(Icons.call_split),
-              title: Text(l10n.sessionSelectionForkFromHere),
-            ),
+          MenuAction(
+            glyph: StrokeGlyph.fork,
+            label: l10n.sessionSelectionForkFromHere,
+            onSelected: () => widget.onForkFromMessage(messageId),
           ),
         if (_canReadAloud)
-          PopupMenuItem(
-            value: _MessageContextAction.readAloud,
-            child: ListTile(
-              key: const Key('session-message-read-aloud-item'),
-              dense: true,
-              leading: const Icon(Icons.volume_up_outlined),
-              title: Text(l10n.sessionSelectionReadAloud),
-            ),
+          MenuAction(
+            key: const Key('session-message-read-aloud-item'),
+            glyph: StrokeGlyph.speak,
+            label: l10n.sessionSelectionReadAloud,
+            onSelected: _readAloud,
           ),
-        PopupMenuItem(
-          value: _MessageContextAction.details,
-          child: ListTile(
-            dense: true,
-            leading: const Icon(Icons.info_outline),
-            title: Text(l10n.sessionSelectionDetails),
-          ),
+        MenuAction(
+          glyph: StrokeGlyph.info,
+          label: l10n.sessionSelectionDetails,
+          onSelected: () => unawaited(_showDetails(context)),
         ),
       ],
     );
-    if (!context.mounted || action == null) return;
-    switch (action) {
-      case _MessageContextAction.copy:
-        await _copyText(context);
-        return;
-      case _MessageContextAction.fork:
-        if (messageId != null) widget.onForkFromMessage(messageId);
-        return;
-      case _MessageContextAction.readAloud:
-        _readAloud();
-        return;
-      case _MessageContextAction.details:
-        await _showDetails(context);
-        return;
-    }
   }
 
   @override

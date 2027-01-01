@@ -14,9 +14,6 @@ import 'package:cosyncing_client/src/features/sessions/workspace/workspace_pane_
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-IconData _pinIcon(bool pinned) =>
-    pinned ? Icons.push_pin : Icons.push_pin_outlined;
-
 /// Presentation selection, reset when switching broker sources.
 final StateProviderFamily<bool, SessionDetailKey> compactFileSelectedProvider =
     StateProvider.family<bool, SessionDetailKey>((ref, session) {
@@ -108,17 +105,13 @@ class SessionFilesButton extends ConsumerWidget {
     );
   }
 
-  /// The open documents: to read one, and to order, pin or close them.
+  /// The open documents: to read, pin or close one.
   Future<void> _showOpenFiles(BuildContext context, WidgetRef ref) {
-    final l10n = AppLocalizations.of(context);
-    final t = context.tokens;
-    final controller = ref.read(filePanesControllerProvider.notifier);
     final source = RosterSource.of(
       ref.read(activeBrokerProfileProvider),
     )?.storageKey;
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
+    return showAppSheet<void>(
+      context,
       builder: (context) => Consumer(
         builder: (context, ref, _) {
           if (RosterSource.of(
@@ -130,243 +123,151 @@ class SessionFilesButton extends ConsumerWidget {
             });
             return const SizedBox.shrink();
           }
-          final loading = ref.watch(
-            filePanesControllerProvider,
-          );
-          final current = loading.isLoading || loading.hasError
-              ? null
-              : loading.valueOrNull;
-          final files =
-              current
-                  ?.forSession(session)
-                  .where((p) => p is! SessionPanelKey)
-                  .toList() ??
-              [];
-          final pinned = files
-              .where((p) => current!.pinned.contains(p.key))
-              .toList();
-          final unpinned = files
-              .where((p) => !current!.pinned.contains(p.key))
-              .toList();
-          final arranged = [...pinned, ...unpinned];
-          void move(SidePaneKey pane, int direction) {
-            final group = current!.pinned.contains(pane.key)
-                ? pinned
-                : unpinned;
-            final index = group.indexOf(pane);
-            final target = index + direction;
-            if (target < 0 || target >= group.length) return;
-            final all = current.forSession(session);
-            final from = all.indexOf(pane);
-            final to = all.indexOf(group[target]);
-            unawaited(
-              controller.reorder(
-                session,
-                from,
-                to,
-              ),
-            );
-          }
-
-          return SafeArea(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * .7,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    title: Text(l10n.fileManage),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        PopupMenuButton<bool>(
-                          key: const Key(
-                            'compact-file-actions',
-                          ),
-                          tooltip: l10n.fileManage,
-                          icon: const Icon(Icons.more_vert),
-                          onSelected: (othersOnly) {
-                            final active = current?.activeFor(session)?.key;
-                            final closing = unpinned
-                                .where(
-                                  (p) => !othersOnly || p.key != active,
-                                )
-                                .toList();
-                            Navigator.pop(context);
-                            unawaited(
-                              closeWorkspacePanes(
-                                context,
-                                ref,
-                                closing,
-                              ),
-                            );
-                          },
-                          itemBuilder: (context) => [
-                            PopupMenuItem(
-                              value: true,
-                              child: Text(l10n.fileCloseOthers),
-                            ),
-                            PopupMenuItem(
-                              value: false,
-                              child: Text(
-                                l10n.fileCloseUnpinned,
-                              ),
-                            ),
-                          ],
-                        ),
-                        IconButton(
-                          tooltip: l10n.close,
-                          key: const Key('compact-files-close'),
-                          onPressed: () => Navigator.pop(context),
-                          icon: const Icon(Icons.close),
-                        ),
-                      ],
-                    ),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.folder_open),
-                    title: Text(l10n.sessionViewFiles),
-                    onTap: () {
-                      Navigator.pop(context);
-                      onBrowse();
-                    },
-                  ),
-                  Flexible(
-                    child: ListView(
-                      shrinkWrap: true,
-                      children: [
-                        for (final pane in arranged) ...[
-                          if (pane == pinned.firstOrNull)
-                            SectionHeader(
-                              l10n.filePinned,
-                              padding: const EdgeInsets.fromLTRB(
-                                16,
-                                8,
-                                16,
-                                4,
-                              ),
-                            ),
-                          if (pane == unpinned.firstOrNull)
-                            SectionHeader(
-                              l10n.fileOtherOpen,
-                              padding: const EdgeInsets.fromLTRB(
-                                16,
-                                8,
-                                16,
-                                4,
-                              ),
-                            ),
-                          ListTile(
-                            selected:
-                                reading &&
-                                current?.activeFor(session)?.key == pane.key,
-                            title: Text(
-                              sidePaneLabel(pane, l10n),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: pane is FilePaneKey
-                                ? Text(
-                                    pane.path,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  )
-                                : null,
-                            onTap: () {
-                              unawaited(
-                                controller.activate(pane),
-                              );
-                              Navigator.pop(context);
-                              onRead();
-                            },
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  tooltip:
-                                      current!.pinned.contains(
-                                        pane.key,
-                                      )
-                                      ? l10n.fileUnpin
-                                      : l10n.filePin,
-                                  icon: Icon(
-                                    _pinIcon(
-                                      current.pinned.contains(
-                                        pane.key,
-                                      ),
-                                    ),
-                                    color: t.textSecondary,
-                                    size: 18,
-                                  ),
-                                  onPressed: () => unawaited(
-                                    controller.togglePin(pane),
-                                  ),
-                                ),
-                                PopupMenuButton<int>(
-                                  tooltip: l10n.fileManage,
-                                  icon: const Icon(
-                                    Icons.more_vert,
-                                    size: 18,
-                                  ),
-                                  onSelected: (direction) =>
-                                      move(pane, direction),
-                                  itemBuilder: (context) {
-                                    final group =
-                                        current.pinned.contains(
-                                          pane.key,
-                                        )
-                                        ? pinned
-                                        : unpinned;
-                                    final index = group.indexOf(
-                                      pane,
-                                    );
-                                    return [
-                                      PopupMenuItem(
-                                        value: -1,
-                                        enabled: index > 0,
-                                        child: Text(
-                                          l10n.fileMoveEarlier,
-                                        ),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 1,
-                                        enabled: index < group.length - 1,
-                                        child: Text(
-                                          l10n.fileMoveLater,
-                                        ),
-                                      ),
-                                    ];
-                                  },
-                                ),
-                                IconButton(
-                                  tooltip: l10n.close,
-                                  icon: const Icon(
-                                    Icons.close,
-                                    size: 18,
-                                  ),
-                                  onPressed: () => unawaited(
-                                    closeWorkspacePane(
-                                      context,
-                                      ref,
-                                      pane,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
+          return _openFiles(context, ref);
         },
       ),
+    );
+  }
+
+  Widget _openFiles(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final t = context.tokens;
+    final theme = Theme.of(context).textTheme;
+    final controller = ref.read(filePanesControllerProvider.notifier);
+    final loading = ref.watch(filePanesControllerProvider);
+    final current = loading.isLoading || loading.hasError
+        ? null
+        : loading.valueOrNull;
+    final files =
+        current?.forSession(session).where((p) => p is! SessionPanelKey) ??
+        const <SidePaneKey>[];
+    bool pinned(SidePaneKey pane) => current!.pinned.contains(pane.key);
+    final loose = files.where((pane) => !pinned(pane)).toList();
+    Widget button({
+      required String tooltip,
+      required Widget icon,
+      required VoidCallback onPressed,
+    }) => IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: icon,
+      style: IconButton.styleFrom(
+        fixedSize: const Size.square(40),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+    );
+    Widget row(SidePaneKey pane) {
+      final folder = pane is FilePaneKey && pane.path.contains('/')
+          ? pane.path.substring(0, pane.path.lastIndexOf('/'))
+          : null;
+      final chosen = reading && current?.activeFor(session)?.key == pane.key;
+      return Material(
+        key: ValueKey('open-file-${pane.key}'),
+        color: chosen ? t.surface2 : t.surface2.withValues(alpha: 0),
+        borderRadius: BorderRadius.circular(t.radiusMd),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(t.radiusMd),
+          onTap: () {
+            unawaited(controller.activate(pane));
+            Navigator.pop(context);
+            onRead();
+          },
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 52),
+            child: Row(
+              children: [
+                const SizedBox(width: 12),
+                StrokeIcon(
+                  StrokeGlyph.file,
+                  size: 20,
+                  color: t.textSecondary,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Semantics(
+                    selected: chosen,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          sidePaneLabel(pane, l10n),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.bodyLarge,
+                        ),
+                        if (folder != null && folder.isNotEmpty)
+                          Text(
+                            folder,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.bodySmall?.copyWith(
+                              color: t.textSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                button(
+                  tooltip: pinned(pane) ? l10n.fileUnpin : l10n.filePin,
+                  onPressed: () => unawaited(controller.togglePin(pane)),
+                  icon: StrokeIcon(
+                    pinned(pane) ? StrokeGlyph.pinned : StrokeGlyph.pin,
+                    color: pinned(pane) ? t.textPrimary : t.textTertiary,
+                  ),
+                ),
+                button(
+                  tooltip: l10n.close,
+                  onPressed: () =>
+                      unawaited(closeWorkspacePane(context, ref, pane)),
+                  icon: StrokeIcon(StrokeGlyph.close, color: t.textTertiary),
+                ),
+                const SizedBox(width: 4),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SheetList(
+      key: const Key('open-files-sheet'),
+      children: [
+        SheetHeading(
+          MenuHeading(title: l10n.fileOpenFiles),
+          trailing: loose.isEmpty
+              ? null
+              : TextButton(
+                  key: const Key('open-files-close-all'),
+                  // Undo stands below the sheet, so that one goes too.
+                  onPressed: () {
+                    Navigator.pop(context);
+                    unawaited(closeWorkspacePanes(context, ref, loose));
+                  },
+                  child: Text(l10n.fileCloseAll),
+                ),
+        ),
+        ...files.where(pinned).map(row),
+        ...loose.map(row),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Divider(),
+        ),
+        SheetAction(
+          MenuAction(
+            key: const Key('open-files-browse'),
+            glyph: StrokeGlyph.folder,
+            label: l10n.fileAllOfSession,
+            onSelected: onBrowse,
+          ),
+          onTap: () {
+            Navigator.pop(context);
+            onBrowse();
+          },
+        ),
+      ],
     );
   }
 }

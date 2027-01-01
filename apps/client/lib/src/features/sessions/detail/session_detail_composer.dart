@@ -1420,13 +1420,10 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
     required bool withLater,
   }) {
     final extent = Size.square(touch ? 40 : 28);
-    return PopupMenuButton<String>(
+    return ActionMenuButton(
       key: const Key('session-detail-composer-menu'),
       tooltip: l10n.conversationEnhancementMore,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 200),
-      icon: const StrokeIcon(StrokeGlyph.clip),
-      iconColor: context.tokens.textSecondary,
+      icon: StrokeIcon(StrokeGlyph.clip, color: context.tokens.textSecondary),
       style: IconButton.styleFrom(
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         visualDensity: VisualDensity.standard,
@@ -1434,55 +1431,50 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
         fixedSize: extent,
         padding: EdgeInsets.zero,
       ),
-      onSelected: (action) async {
-        switch (action) {
-          case 'attach':
-            widget.onAttachFiles();
-          case 'later':
-            widget.onScheduleDraft?.call();
-          case 'commands':
-            widget.onOpenCommandPicker?.call();
-          case 'agent':
-            final selected = await showModalBottomSheet<AgentOption>(
-              context: context,
-              showDragHandle: true,
-              builder: (context) => _AgentPickerSheet(
-                agents: widget.agents,
-                selected: widget.currentAgent,
-              ),
-            );
-            if (mounted && selected != null) widget.onAgentSelected(selected);
-        }
-      },
-      itemBuilder: (context) => [
-        PopupMenuItem(
+      actions: () => [
+        MenuAction(
           key: const Key('session-detail-attach-button'),
-          value: 'attach',
-          enabled: canAttach,
-          child: Text(_attachLabel(l10n)),
+          glyph: StrokeGlyph.clip,
+          label: _attachLabel(l10n),
+          onSelected: canAttach ? widget.onAttachFiles : null,
         ),
         if (withLater)
-          PopupMenuItem(
+          MenuAction(
             key: const Key('session-detail-schedule-button'),
-            value: 'later',
-            enabled: widget.onScheduleDraft != null,
-            child: Text(l10n.sessionScheduleComposerDraft),
+            glyph: StrokeGlyph.later,
+            label: l10n.sessionScheduleComposerDraft,
+            onSelected: widget.onScheduleDraft,
           ),
-        if (widget.onOpenCommandPicker != null)
-          PopupMenuItem(
+        if (widget.onOpenCommandPicker case final open?)
+          MenuAction(
             key: const Key('session-detail-command-picker-button'),
-            value: 'commands',
-            child: Text(l10n.sessionComposerMenuSlashCommands),
+            glyph: StrokeGlyph.slash,
+            label: l10n.sessionComposerMenuSlashCommands,
+            onSelected: open,
           ),
         if (widget.agents.isNotEmpty)
-          PopupMenuItem(
+          MenuAction(
             key: const Key('session-detail-agent-selector'),
-            value: 'agent',
-            enabled: widget.controlsEnabled,
-            child: Text(l10n.sessionComposerAgentModeSheetTitle),
+            glyph: StrokeGlyph.agent,
+            label: l10n.sessionComposerAgentModeSheetTitle,
+            onSelected: widget.controlsEnabled
+                ? () => unawaited(_pickAgent())
+                : null,
           ),
       ],
     );
+  }
+
+  Future<void> _pickAgent() async {
+    final selected = await showModalBottomSheet<AgentOption>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => _AgentPickerSheet(
+        agents: widget.agents,
+        selected: widget.currentAgent,
+      ),
+    );
+    if (mounted && selected != null) widget.onAgentSelected(selected);
   }
 
   Future<void> _onMicTap() async {

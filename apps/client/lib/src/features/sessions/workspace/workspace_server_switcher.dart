@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
+import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/controller/broker_profile_manager_controller.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
@@ -82,23 +83,96 @@ class WorkspaceServerSwitcher extends ConsumerWidget {
     final theme = Theme.of(context);
     final tokens = context.tokens;
 
-    Widget action({
-      required Key key,
-      required StrokeGlyph glyph,
-      required String label,
-      required VoidCallback onPressed,
-    }) => MenuItemButton(
-      key: key,
-      leadingIcon: StrokeIcon(glyph, color: tokens.textSecondary),
-      onPressed: onPressed,
-      child: Text(
-        label,
-        style: theme.textTheme.labelLarge?.copyWith(
-          color: tokens.textSecondary,
-          fontWeight: FontWeight.w400,
+    List<Widget> entries({required bool sheet}) {
+      Widget action({
+        required Key key,
+        required StrokeGlyph glyph,
+        required String label,
+        required VoidCallback onPressed,
+      }) => _SwitcherEntry(
+        key: key,
+        sheet: sheet,
+        leading: StrokeIcon(glyph, color: tokens.textSecondary),
+        onPressed: onPressed,
+        child: Text(
+          label,
+          style: theme.textTheme.labelLarge?.copyWith(
+            color: tokens.textSecondary,
+            fontWeight: FontWeight.w400,
+          ),
         ),
-      ),
-    );
+      );
+
+      return [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+          child: Text(
+            l10n.settingsCategoryBrokerTitle,
+            style: sheet
+                ? theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  )
+                : theme.textTheme.labelSmall?.copyWith(
+                    color: tokens.textTertiary,
+                  ),
+          ),
+        ),
+        _ServerOptions(
+          sheet: sheet,
+          activeSubtitle: activeSubtitle,
+          onSelect: (profile) => unawaited(_activate(context, ref, profile)),
+        ),
+        if (sheet)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Divider(),
+          ),
+        action(
+          key: const Key('workspace-server-icons'),
+          glyph: StrokeGlyph.raspberry,
+          label: l10n.serverIcons,
+          onPressed: () => showServerIcons(
+            context,
+            ref.read(activeBrokerProfileProvider),
+          ),
+        ),
+        if (ref.read(activeBrokerProfileProvider) case final profile?)
+          action(
+            key: const Key('workspace-server-addresses'),
+            glyph: StrokeGlyph.router,
+            label: l10n.routesManage,
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => BrokerAddressesPage(profile: profile),
+              ),
+            ),
+          ),
+        if (!sheet) const SizedBox(height: 8),
+        action(
+          key: const Key('workspace-server-add'),
+          glyph: StrokeGlyph.plus,
+          label: l10n.serversAddTitle,
+          onPressed: onAddServer,
+        ),
+        action(
+          key: const Key('workspace-server-manage'),
+          glyph: StrokeGlyph.settings,
+          label: l10n.workspaceServerManage,
+          onPressed: onManageServers,
+        ),
+      ];
+    }
+
+    if (WindowSizeClass.of(context) == WindowSizeClass.compact) {
+      return builder(context, () async {
+        final chosen = await showAppSheet<VoidCallback>(
+          context,
+          builder: (_) => SheetList(children: entries(sheet: true)),
+        );
+        if (context.mounted) chosen?.call();
+      });
+    }
+    ref.watch(activeBrokerProfileProvider);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -127,55 +201,7 @@ class WorkspaceServerSwitcher extends ConsumerWidget {
           // Otherwise the panel shrinks to its widest entry and ignores the
           // footer width set above.
           crossAxisUnconstrained: false,
-          menuChildren: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-              child: Text(
-                l10n.settingsCategoryBrokerTitle,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: tokens.textTertiary,
-                ),
-              ),
-            ),
-            _ServerOptions(
-              activeSubtitle: activeSubtitle,
-              onSelect: (profile) =>
-                  unawaited(_activate(context, ref, profile)),
-            ),
-            action(
-              key: const Key('workspace-server-icons'),
-              glyph: StrokeGlyph.raspberry,
-              label: l10n.serverIcons,
-              onPressed: () => showServerIcons(
-                context,
-                ref.read(activeBrokerProfileProvider),
-              ),
-            ),
-            if (ref.watch(activeBrokerProfileProvider) case final profile?)
-              action(
-                key: const Key('workspace-server-addresses'),
-                glyph: StrokeGlyph.settings,
-                label: l10n.routesManage,
-                onPressed: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(
-                    builder: (_) => BrokerAddressesPage(profile: profile),
-                  ),
-                ),
-              ),
-            const SizedBox(height: 8),
-            action(
-              key: const Key('workspace-server-add'),
-              glyph: StrokeGlyph.plus,
-              label: l10n.serversAddTitle,
-              onPressed: onAddServer,
-            ),
-            action(
-              key: const Key('workspace-server-manage'),
-              glyph: StrokeGlyph.settings,
-              label: l10n.workspaceServerManage,
-              onPressed: onManageServers,
-            ),
-          ],
+          menuChildren: entries(sheet: false),
           builder: (context, controller, _) => builder(
             context,
             () => controller.isOpen ? controller.close() : controller.open(),
@@ -186,9 +212,67 @@ class WorkspaceServerSwitcher extends ConsumerWidget {
   }
 }
 
+/// One entry of the switcher, in its menu or its sheet.
+class _SwitcherEntry extends StatelessWidget {
+  const _SwitcherEntry({
+    required this.sheet,
+    required this.leading,
+    required this.onPressed,
+    required this.child,
+    this.trailing,
+    super.key,
+  });
+
+  final bool sheet;
+  final Widget leading;
+  final Widget? trailing;
+  final VoidCallback onPressed;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!sheet) {
+      return MenuItemButton(
+        leadingIcon: leading,
+        trailingIcon: trailing,
+        onPressed: onPressed,
+        child: child,
+      );
+    }
+    return Semantics(
+      button: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(context.tokens.radiusMd),
+        onTap: () => Navigator.pop(context, onPressed),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: Row(
+              children: [
+                SizedBox(width: 20, child: Center(child: leading)),
+                const SizedBox(width: 12),
+                Expanded(child: child),
+                ?trailing,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// One menu entry per saved server, the one in use checked.
 class _ServerOptions extends ConsumerWidget {
-  const _ServerOptions({required this.activeSubtitle, required this.onSelect});
+  const _ServerOptions({
+    required this.sheet,
+    required this.activeSubtitle,
+    required this.onSelect,
+  });
+
+  /// Whether the entries are rows of a sheet.
+  final bool sheet;
 
   final String? activeSubtitle;
 
@@ -213,13 +297,14 @@ class _ServerOptions extends ConsumerWidget {
       final subtitle = active
           ? activeSubtitle ?? profile.displayAddress
           : profile.displayAddress;
-      return MenuItemButton(
+      return _SwitcherEntry(
         key: Key('workspace-server-option-${profile.id}'),
-        leadingIcon: ServerIcon(
+        sheet: sheet,
+        leading: ServerIcon(
           profile,
           color: active ? tokens.textPrimary : tokens.textSecondary,
         ),
-        trailingIcon: SizedBox.square(
+        trailing: SizedBox.square(
           dimension: 16,
           child: active
               ? Icon(Icons.check, size: 16, color: tokens.textPrimary)

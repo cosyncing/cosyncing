@@ -841,43 +841,44 @@ class _BrokerAddressesPageState extends ConsumerState<BrokerAddressesPage> {
                 ],
               ),
             ),
-            PopupMenuButton<String>(
+            ActionMenuButton(
               key: Key('address-menu-${address.label}'),
               enabled: !_busy,
               tooltip: l.routesManage,
-              onSelected: (action) {
-                switch (action) {
-                  case 'test':
-                    unawaited(_test(address));
-                  case 'edit':
-                    unawaited(_edit(address));
-                  case 'toggle':
-                    unawaited(_toggle(address));
-                  case 'remove':
-                    unawaited(_toggle(address, remove: true));
-                  case 'fixed':
-                    unawaited(_mode(BrokerRouteMode.fixed, address));
-                }
-              },
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: 'test',
-                  enabled: address.enabled,
-                  child: Text(l.routesTest),
+              heading: MenuHeading(
+                title: address.label,
+                detail: address.origin.toString(),
+              ),
+              actions: () => [
+                MenuAction(
+                  glyph: StrokeGlyph.status,
+                  label: l.routesTest,
+                  onSelected: address.enabled
+                      ? () => unawaited(_test(address))
+                      : null,
                 ),
-                PopupMenuItem(value: 'edit', child: Text(l.edit)),
-                PopupMenuItem(
-                  value: 'fixed',
-                  enabled: address.enabled,
-                  child: Text(l.routesFixed),
+                MenuAction(
+                  glyph: StrokeGlyph.edit,
+                  label: l.edit,
+                  onSelected: () => unawaited(_edit(address)),
                 ),
-                PopupMenuItem(
-                  value: 'toggle',
-                  child: Text(
-                    address.enabled ? l.routesDisable : l.routesEnable,
-                  ),
+                MenuAction(
+                  glyph: StrokeGlyph.lock,
+                  label: l.routesFixed,
+                  onSelected: address.enabled
+                      ? () => unawaited(_mode(BrokerRouteMode.fixed, address))
+                      : null,
                 ),
-                PopupMenuItem(value: 'remove', child: Text(l.routesRemove)),
+                MenuAction(
+                  glyph: StrokeGlyph.power,
+                  label: address.enabled ? l.routesDisable : l.routesEnable,
+                  onSelected: () => unawaited(_toggle(address)),
+                ),
+                MenuAction(
+                  glyph: StrokeGlyph.remove,
+                  label: l.routesRemove,
+                  onSelected: () => unawaited(_toggle(address, remove: true)),
+                ),
               ],
             ),
           ],

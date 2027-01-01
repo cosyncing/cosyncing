@@ -54,7 +54,13 @@ async function screenshot(name: string) {
 }
 async function view(name: string) {
   await page.getByRole('button', { name: 'Views and display options', exact: true }).click();
-  await page.getByRole('menuitem', { name, exact: true }).click();
+  if ((page.viewportSize()?.width ?? 1440) >= 600) {
+    await page.getByRole('menuitem', { name, exact: true }).click();
+    return;
+  }
+  // On a phone the views are tiles of the session's sheet, over everything else.
+  await page.getByRole('switch', { name: 'Hide tool calls', exact: true }).waitFor();
+  await page.getByRole('button', { name, exact: true }).last().click();
 }
 async function preview(name: string) {
   const index = ['clip.webm', 'document.pdf', 'picture.png', 'report.txt'].indexOf(name);

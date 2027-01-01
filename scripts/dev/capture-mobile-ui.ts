@@ -87,7 +87,7 @@ try {
           });
           await capture('session');
           await page.getByRole('button', { name: 'Views and display options', exact: true }).click();
-          await page.getByRole('menuitemcheckbox', { name: 'Hide tool calls', exact: true }).waitFor();
+          await page.getByRole('switch', { name: 'Hide tool calls', exact: true }).waitFor();
           await capture('session-menu');
           await page.keyboard.press('Escape');
 

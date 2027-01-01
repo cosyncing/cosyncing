@@ -6556,6 +6556,19 @@
     }
   },
   "conversationEnhancementMore": "More composer actions",
+  "sessionSheetContext": "Context {percent}%",
+  "@sessionSheetContext": {
+    "description": "How much of the model's context a session has used, before a small bar.",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionSheetFolder": "Folder",
+  "@sessionSheetFolder": {
+    "description": "Names the folder a session runs in, in its details."
+  },
   "conversationEnhancementDetails": "Session details",
   "conversationEnhancementLastKnown": "Last known: {reading}",
   "@conversationEnhancementLastKnown": {
@@ -6659,6 +6672,14 @@
   "workspaceOpenBelow": "Open below",
   "@workspaceOpenBelow": {
     "description": "Like workspaceOpenBeside on a narrow screen, where the two stand one above the other."
+  },
+  "workspaceOpenAnotherBeside": "Open another session beside",
+  "@workspaceOpenAnotherBeside": {
+    "description": "Shows a second session to the side of the one on screen."
+  },
+  "workspaceOpenAnotherBelow": "Open another session below",
+  "@workspaceOpenAnotherBelow": {
+    "description": "Like workspaceOpenAnotherBeside on a narrow screen, where the two stand one above the other."
   },
   "workspaceMoveAcross": "Move to the other side",
   "@workspaceMoveAcross": {
@@ -6879,7 +6900,6 @@
   "workspaceCostUsd": "Cost · USD",
   "filePin": "Pin file",
   "fileUnpin": "Unpin file",
-  "fileManage": "Manage files",
   "fileLimitReached": "File limit reached. Close an unneeded file to open another.",
   "toolsHideDefault": "Hide tool calls by default",
   "toolsHideDefaultHint": "Applies to sessions using the default on this device. Individual sessions can override it.",
@@ -6918,12 +6938,19 @@
       }
     }
   },
+  "fileOpenFiles": "Open files",
+  "@fileOpenFiles": {
+    "description": "Title of the sheet with the files a phone has open."
+  },
+  "fileCloseAll": "Close all",
+  "@fileCloseAll": {
+    "description": "Closes all open files that are not pinned."
+  },
+  "fileAllOfSession": "All files of this session",
+  "@fileAllOfSession": {
+    "description": "Leads from the open files to the session's folder."
+  },
   "filePinned": "Pinned",
-  "fileOtherOpen": "Other open files",
-  "fileCloseOthers": "Close other unpinned files",
-  "fileCloseUnpinned": "Close all unpinned files",
-  "fileMoveEarlier": "Move earlier",
-  "fileMoveLater": "Move later",
   "fileViewerRenderedFailed": "Preview unavailable. Showing source.",
   "transcriptPeerMessageFrom": "Message from {name}",
   "transcriptPeerReportFrom": "Report from {name}",

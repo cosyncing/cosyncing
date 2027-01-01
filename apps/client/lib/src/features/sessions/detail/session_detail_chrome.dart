@@ -58,49 +58,7 @@ class _TelemetryPanel extends StatelessWidget {
       );
     }
 
-    final rows = <(String, String)>[
-      if (telemetry.hasContext)
-        (l10n.sessionDetailTelemetryContextUsed, _describeContext(telemetry)),
-      if (telemetry.inputTokens case final value?)
-        (
-          l10n.sessionDetailTelemetryInput,
-          l10n.sessionTokenCount(formatTokenCount(value)),
-        ),
-      if (telemetry.outputTokens case final value?)
-        (
-          l10n.sessionDetailTelemetryOutput,
-          l10n.sessionTokenCount(formatTokenCount(value)),
-        ),
-      if (telemetry.cacheReadTokens case final value?)
-        (
-          l10n.sessionDetailTelemetryCacheRead,
-          l10n.sessionTokenCount(formatTokenCount(value)),
-        ),
-      if (telemetry.cacheWriteTokens case final value?)
-        (
-          l10n.sessionDetailTelemetryCacheWrite,
-          l10n.sessionTokenCount(formatTokenCount(value)),
-        ),
-      if (telemetry.cost case final value?)
-        (l10n.sessionDetailTelemetryCost, '\$${value.toStringAsFixed(4)}'),
-      if (telemetry.totalRuntimeMs case final value?)
-        (
-          l10n.sessionDetailTelemetryTotalRuntime,
-          _formatCompactDuration(value),
-        ),
-      if (telemetry.agentRuntimeMs case final value?)
-        (
-          l10n.sessionDetailTelemetryAgentRuntime,
-          _formatCompactDuration(value),
-        ),
-      if (telemetry.executionRuntimeMs case final value?)
-        (
-          l10n.sessionDetailTelemetryExecutionRuntime,
-          _formatCompactDuration(value),
-        ),
-      if (telemetry.turnCount case final value?)
-        (l10n.sessionDetailTelemetryTurns, '$value'),
-    ];
+    final rows = _telemetryRows(l10n, telemetry);
 
     return Padding(
       key: const Key('session-detail-telemetry-panel'),
@@ -160,15 +118,63 @@ class _TelemetryPanel extends StatelessWidget {
       ),
     );
   }
+}
 
-  String _describeContext(SessionTelemetry telemetry) {
-    final percent = '${telemetry.contextPercent!.round()}%';
-    final used = telemetry.contextUsedTokens;
-    final max = telemetry.contextMaxTokens;
-    if (used == null || max == null) return percent;
-    return '$percent  '
-        '(${formatTokenCount(used)} / ${formatTokenCount(max)})';
-  }
+/// Every reading there is, with its name.
+List<(String, String)> _telemetryRows(
+  AppLocalizations l10n,
+  SessionTelemetry telemetry,
+) => [
+  if (telemetry.hasContext)
+    (l10n.sessionDetailTelemetryContextUsed, _describeContext(telemetry)),
+  if (telemetry.inputTokens case final value?)
+    (
+      l10n.sessionDetailTelemetryInput,
+      l10n.sessionTokenCount(formatTokenCount(value)),
+    ),
+  if (telemetry.outputTokens case final value?)
+    (
+      l10n.sessionDetailTelemetryOutput,
+      l10n.sessionTokenCount(formatTokenCount(value)),
+    ),
+  if (telemetry.cacheReadTokens case final value?)
+    (
+      l10n.sessionDetailTelemetryCacheRead,
+      l10n.sessionTokenCount(formatTokenCount(value)),
+    ),
+  if (telemetry.cacheWriteTokens case final value?)
+    (
+      l10n.sessionDetailTelemetryCacheWrite,
+      l10n.sessionTokenCount(formatTokenCount(value)),
+    ),
+  if (telemetry.cost case final value?)
+    (l10n.sessionDetailTelemetryCost, '\$${value.toStringAsFixed(4)}'),
+  if (telemetry.totalRuntimeMs case final value?)
+    (
+      l10n.sessionDetailTelemetryTotalRuntime,
+      _formatCompactDuration(value),
+    ),
+  if (telemetry.agentRuntimeMs case final value?)
+    (
+      l10n.sessionDetailTelemetryAgentRuntime,
+      _formatCompactDuration(value),
+    ),
+  if (telemetry.executionRuntimeMs case final value?)
+    (
+      l10n.sessionDetailTelemetryExecutionRuntime,
+      _formatCompactDuration(value),
+    ),
+  if (telemetry.turnCount case final value?)
+    (l10n.sessionDetailTelemetryTurns, '$value'),
+];
+
+String _describeContext(SessionTelemetry telemetry) {
+  final percent = '${telemetry.contextPercent!.round()}%';
+  final used = telemetry.contextUsedTokens;
+  final max = telemetry.contextMaxTokens;
+  if (used == null || max == null) return percent;
+  return '$percent  '
+      '(${formatTokenCount(used)} / ${formatTokenCount(max)})';
 }
 
 /// Bottom inset below the chat composer, in logical pixels.

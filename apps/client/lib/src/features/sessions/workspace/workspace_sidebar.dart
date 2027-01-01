@@ -431,13 +431,10 @@ class _SidebarRoster extends ConsumerWidget {
           : null,
       onOpen: (session) => onOpenSession(SessionRef.fromSession(session)),
       rowMenu: (session) => [
-        (
-          key: const Key('session-menu-beside'),
-          label: openBesideLabel(
-            l10n,
-            ref.read(workspaceSplitRoomProvider).way,
-          ),
-          act: () => onOpenBeside(SessionRef.fromSession(session)),
+        openBesideAction(
+          l10n,
+          ref.read(workspaceSplitRoomProvider).way,
+          () => onOpenBeside(SessionRef.fromSession(session)),
         ),
       ],
       onOpenSaved: (found, messageKey) =>

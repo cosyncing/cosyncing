@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
@@ -714,30 +716,25 @@ class _QueueFilter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return MenuAnchor(
-      menuChildren: [
-        for (final entry in labels.entries)
-          MenuItemButton(
-            key: Key('workspace-overview-filter-${entry.key.name}'),
-            leadingIcon: SizedBox.square(
-              dimension: 16,
-              child: entry.key == value
-                  ? Icon(Icons.check, size: 16, color: tokens.accent)
-                  : null,
-            ),
-            onPressed: () => onChanged(entry.key),
-            child: Text(entry.value),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 200),
+      child: _QuietLink(
+        key: const Key('workspace-overview-filter'),
+        label: labels[value]!,
+        trailingGlyph: StrokeGlyph.chevronDown,
+        onTap: () => unawaited(
+          showActionMenu(
+            context,
+            actions: [
+              for (final entry in labels.entries)
+                MenuAction(
+                  key: Key('workspace-overview-filter-${entry.key.name}'),
+                  label: entry.value,
+                  chosen: entry.key == value,
+                  onSelected: () => onChanged(entry.key),
+                ),
+            ],
           ),
-      ],
-      builder: (context, controller, child) => ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 200),
-        child: _QuietLink(
-          key: const Key('workspace-overview-filter'),
-          label: labels[value]!,
-          trailingGlyph: StrokeGlyph.chevronDown,
-          onTap: () =>
-              controller.isOpen ? controller.close() : controller.open(),
         ),
       ),
     );
