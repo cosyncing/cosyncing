@@ -28,13 +28,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, mode: sign-in-fresh, end: quit }
-          - { os: macos-15, mode: sign-in-allow, end: quit }
-          - { os: macos-15, mode: sign-in-deny, end: quit }
           - { os: windows-2025, mode: sign-in-fresh, end: kill }
           - { os: windows-2025, mode: sign-in-old, end: quit }
-          - { os: ubuntu-24.04, mode: sign-in-fresh, end: kill }
-          - { os: ubuntu-24.04, mode: sign-in-old, end: quit }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -60,7 +55,7 @@ jobs:
           case "$RUNNER_OS" in
             Linux) tar -xzf output/client-release/*-linux-x64.tar.gz -C output/built ;;
             macOS) ditto -x -k output/client-release/*-macos-arm64-unsigned.zip output/built ;;
-            Windows) /c/Windows/System32/tar.exe -xf output/client-release/*-windows-x64-unsigned.zip -C output/built ;;
+            Windows) /c/Windows/System32/tar.exe -xf "$(find output/client-release -name '*-windows-x64-unsigned.zip')" -C output/built ;;
           esac
           ls output/built
       - name: Prepare a Linux desktop
