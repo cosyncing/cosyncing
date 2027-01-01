@@ -11,6 +11,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.18.0 — 2027-01-01
+
 ### Added
 
 - Two sessions at once in the phone and browser apps: side by side on a tablet, an

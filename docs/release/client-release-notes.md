@@ -5,29 +5,41 @@ you already run. Use `cosy pair` on an existing server to get a pairing link.
 
 ## Update your client with this release
 
-The desktop app is new. If you installed the previous desktop app together
-with a server, quit it and run `cosy update`. If you downloaded it yourself,
-download the new one below. On Windows and Linux the new app takes over your
-servers, sign-ins, settings and drafts at its first start. On a Mac, choose
-**Continue from the previous app**. The previous app's data stays on your computer.
+- **Android:** open Settings → Updates in the app, or download the new file below.
+- **Desktop app installed together with a server:** quit it and run `cosy update`.
+- **Desktop app you downloaded yourself:** download the new one below. If you come from
+  0.16.6 or older, the desktop app is a new one since 0.17.0. On Windows and Linux it takes
+  over your servers, sign-ins, settings and drafts at its first start. On a Mac,
+  choose **Continue from the previous app**.
 
-Update the server too, for shared pins, Claude Code's queued messages and usage
-that follows Tokdash. The broker contract moves to revision 36. The minimum client
-revision stays at 17 and the bundled Bun runtime at 1.4.3.
+Update the server too, for choosing the directory of a new session from a list and
+for files outside the project. The broker contract moves to revision 37. Version
+0.17.0 works together with this one in both directions; with an older version, update
+the app and the server. The minimum client revision stays at 17 and the bundled Bun
+runtime at 1.4.3.
 
-## What's changed since 0.16.6
+## What's changed since 0.17.0
 
-- **A new desktop app for Windows, Mac and Linux.** Tabs, up to four panes side by
-  side, and windows of their own for a second monitor.
-- **Conversations are ready when you open them.** They are saved whole in the
-  background, so scrolling back and searching do not wait for the server.
-- **Files beside the conversation.** Code, Markdown, tables, notebooks and PDFs
-  open next to it, and changes can be reviewed side by side.
-- **All your servers in one view.** Sessions, usage, limits and what needs you.
-- **Pins on every device.** Pin projects and sessions above the list.
-- **Drafts stay as you left them**, also in the phone and browser apps.
+- **A new look for the phone and browser apps**, close to the desktop app's.
+- **Two sessions at once** in the phone and browser apps: side by side on a tablet or
+  an unfolded phone, one above the other on a phone.
+- **Conversations on your phone without a connection.** The phone app keeps them whole
+  and can search them all. Settings → Storage chooses when and how much.
+- **All changes of a conversation in one list**, in the phone and browser apps.
+- **Tables, JSON, notebooks and formulas** are drawn in the phone and browser apps, and
+  the file viewer has a search.
+- **The state of a session on its agent's logo**, filters that take several states and
+  agents, and a search in Settings.
+- **Usage of all servers together**, by agent, model and project. The hourly chart on
+  Overview stays when a server is in another time zone.
+- **In all apps:** choose the directory of a new session from a list, and open files
+  anywhere on the server's computer by their path.
 
-See the [full changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.17.0/docs/CHANGELOG.md#0170--2026-12-31).
+Devices with file access can read what the server's account can read, also outside
+your projects. `features.httpFilesOutsideWorkspace: false` in
+`~/.cosyncing/config.json` turns this off.
+
+See the [full changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.18.0/docs/CHANGELOG.md#0180--2027-01-01).
 
 ## Downloads
 
