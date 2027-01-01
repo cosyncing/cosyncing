@@ -137,6 +137,7 @@ import { readCodexDaemonProcess, codexDaemonReceiptFingerprint, createCodexNewTh
 import { restartCodexDaemonVerified, type CodexRestartOptions, type CodexDaemonCommandResult } from './daemon-restart.ts';
 export type { CodexRestartOptions } from './daemon-restart.ts';
 import {
+  type CodexConfigFiles,
   codexBaseHasCustomModelCatalog,
   codexModelCatalogSources,
   codexOfficialModelCacheIsFresh,
@@ -170,8 +171,8 @@ const DEFAULT_APP_SERVER_CONTROL_SOCK = controlSocket(CODEX_HOME);
 
 // The primary provider resolver and child processes read the current environment per call.
 // Pin only secondary accounts, without mutating the broker's shared environment.
-function providerOptions(home: string) {
-  return home === CODEX_HOME ? {} : { codexHome: home };
+function providerOptions(home: string, files?: CodexConfigFiles) {
+  return { ...(home === CODEX_HOME ? {} : { codexHome: home }), ...(files ? { files } : {}) };
 }
 
 function codexProcessEnv(home = CODEX_HOME) {
@@ -380,23 +381,23 @@ class CodexHomeAdapter implements AgentBackend {
     else this.automaticNames.set(info.nativeId ?? info.id, value);
   }
 
-  private async resolvedTitle(path: string, nativeId: string, names?: CodexTitleIndex, signal?: AbortSignal): Promise<CodexTitle> {
+  private async resolvedTitle(path: string, nativeId: string, names?: CodexTitleIndex, signal?: AbortSignal, meta?: any): Promise<CodexTitle> {
     const held = this.namingInFlight.get(nativeId);
     if (held) {
       try { return await held; } catch {
         signal?.throwIfAborted();
-        return this.resolvedTitle(path, nativeId, names, signal);
+        return this.resolvedTitle(path, nativeId, names, signal, meta);
       }
     }
-    const work = this.serializeName(nativeId, async () => this.resolveAutomaticTitle(path, nativeId, names ?? await readSessionIndexTitles(this.home, signal), signal));
+    const work = this.serializeName(nativeId, async () => this.resolveAutomaticTitle(path, nativeId, names ?? await readSessionIndexTitles(this.home, signal), signal, meta));
     this.namingInFlight.set(nativeId, work);
     try { return await work; } finally { this.namingInFlight.delete(nativeId); }
   }
 
-  private async resolveAutomaticTitle(path: string, nativeId: string, names: CodexTitleIndex, signal?: AbortSignal): Promise<CodexTitle> {
+  private async resolveAutomaticTitle(path: string, nativeId: string, names: CodexTitleIndex, signal?: AbortSignal, meta?: any): Promise<CodexTitle> {
     const info = { tool: this.id, id: enc(path), nativeId };
     const provisional = this.automaticName(info);
-    if (provisional === undefined) return readCodexTitle(path, nativeId, names, signal);
+    if (provisional === undefined) return readCodexTitle(path, nativeId, names, signal, meta);
     const prompt = await codexTitleCache.readResult(path, signal);
     const firstPrompt = prompt.facts.firstPrompt;
     // Discovery may have captured its index before waiting for a requested
@@ -692,6 +693,7 @@ class CodexHomeAdapter implements AgentBackend {
       this.presenceScan(),
     ]);
     const out: SessionInfo[] = [];
+    const configFiles: CodexConfigFiles = new Map();
     let scannedFiles = 0;
     const files = findRollouts(this.sessionsRoot);
     void this.followRewinds(files);
@@ -718,7 +720,7 @@ class CodexHomeAdapter implements AgentBackend {
       // Only a rollout inside the store is a session: a symlink (or a symlinked directory) named
       // like one that resolves elsewhere is never decoded or listed, because attach refuses it.
       if (!containedStorePath([this.sessionsRoot], full)) continue;
-      const facts = await rolloutFacts(this.home, full, st); // meta (line 1: cwd + id) + surface + exact status, stat-cached
+      const facts = await rolloutFacts(this.home, full, st, configFiles); // meta (line 1: cwd + id) + surface + exact status, stat-cached
       const meta = facts.meta;
       const id = meta?.id ? String(meta.id) : pathId;
       options?.onWork?.({ kind: 'decode-file', source: full });
@@ -726,10 +728,10 @@ class CodexHomeAdapter implements AgentBackend {
       // roster payload with an `origin` tag; the app hides auto origins by default (Settings toggles).
       const originTag = codexSessionOrigin(meta);
       const cwd = meta?.cwd ? String(meta.cwd) : undefined;
-      const surface = codexThreadSurface(rollout, facts.surface, this.home);
+      const surface = codexThreadSurface(rollout, facts.surface, this.home, configFiles);
       const launchSurface = facts.launchSurface;
       const terminalPresence = classifyCodexTerminalPresence(presenceScan, id, cwd, codexThreadCreatedAtMs(rollout, meta), meta?.thread_source);
-      const name = await this.resolvedTitle(rollout.idPath, id, titles, options?.signal);
+      const name = await this.resolvedTitle(rollout.idPath, id, titles, options?.signal, rollout.idPath === full ? meta : undefined);
       const liveLoaded = liveThreadIds.has(id);
       const agentOwned = codexAgentOwned(originTag.origin);
       const parentThreadId = originTag.parentThreadId;
@@ -752,6 +754,7 @@ class CodexHomeAdapter implements AgentBackend {
         agentOwned,
         surface.currentModel?.providerID ?? firstMetadataString([meta], ['modelProvider', 'model_provider', 'provider']),
         surface.currentModel?.variant,
+        configFiles,
       );
       out.push({
         id: enc(rollout.idPath), // base64url of the thread's first rollout path, so a rewind keeps the id
@@ -943,17 +946,21 @@ class CodexHomeAdapter implements AgentBackend {
     const titles = await readSessionIndexTitles(this.home);
     const canResume = resolveBin('codex') !== null;
     const out: SessionInfo[] = [];
+    const configFiles: CodexConfigFiles = new Map();
+    let scannedFiles = 0;
     for (const rollout of codexThreadRollouts(this.sessionsRoot)) {
       const full = rollout.path;
+      // As in discovery: thousands of sessions in one piece keep every other request waiting.
+      if (++scannedFiles % 25 === 0) await new Promise((r) => setTimeout(r, 0));
       const st = statSafe(full);
       if (!st?.isFile()) continue; // a FIFO, socket or directory under a rollout name is no session
       if (!containedStorePath([this.sessionsRoot], full)) continue;
-      const facts = await rolloutFacts(this.home, full, st);
+      const facts = await rolloutFacts(this.home, full, st, configFiles);
       const meta = facts.meta;
       const originTag = codexSessionOrigin(meta); // tag-not-drop (same contract as discoverSessions)
       const id = meta?.id ? String(meta.id) : rolloutUuid(full);
       const cwd = meta?.cwd ? String(meta.cwd) : undefined;
-      const surface = codexThreadSurface(rollout, facts.surface, this.home);
+      const surface = codexThreadSurface(rollout, facts.surface, this.home, configFiles);
       const launchSurface = facts.launchSurface;
       const terminalPresence = classifyCodexTerminalPresence(scan, id, cwd, codexThreadCreatedAtMs(rollout, meta), meta?.thread_source);
       const liveLoaded = liveThreadIds.has(id);
@@ -977,11 +984,12 @@ class CodexHomeAdapter implements AgentBackend {
         agentOwned,
         surface.currentModel?.providerID ?? firstMetadataString([meta], ['modelProvider', 'model_provider', 'provider']),
         surface.currentModel?.variant,
+        configFiles,
       );
       out.push({
         id: enc(rollout.idPath),
         tool: this.id,
-        ...await this.resolvedTitle(rollout.idPath, id, titles),
+        ...await this.resolvedTitle(rollout.idPath, id, titles, undefined, rollout.idPath === full ? meta : undefined),
         cwd,
         ...originTag,
         nativeId: id,
@@ -1719,16 +1727,17 @@ class CodexHomeAdapter implements AgentBackend {
     agentOwned = false,
     provider?: string,
     profile?: string,
+    files?: CodexConfigFiles,
   ): SessionInfo['terminalSyncHint'] | undefined {
     if (!this.capabilities.supportsLiveAttach || agentOwned) return undefined;
     const privateOwner = [...this.openOwners].find((owner) => owner.info.nativeId === threadId && owner.info.attachMode === 'resume');
     // A socket a crashed daemon left behind is no daemon to join: the hint names it only while
     // something may still listen there.
-    const reason = codexSharedProviderReason(provider, this.home)
+    const reason = codexSharedProviderReason(provider, this.home, files)
       ?? (inspectCodexRuntimeSocket(codexAppServerSock(this.home)).state !== 'socket' || this.daemonProvenGone()
         ? CODEX_DAEMON_UNAVAILABLE_REASON : undefined)
       ?? (privateOwner ? privateOwner.info.control?.terminalSync.reason ?? CODEX_DAEMON_UNAVAILABLE_REASON : undefined);
-    return unavailableCodexSyncHint(codexTerminalSyncHint(threadId, cwd, model, provider, profile, this.home), reason);
+    return unavailableCodexSyncHint(codexTerminalSyncHint(threadId, cwd, model, provider, profile, this.home, files), reason);
   }
 
   /** Attach-time presence evidence. Honors the injected test scanner so restore
@@ -2314,11 +2323,12 @@ function codexTerminalSyncHint(
   provider?: string,
   profile?: string,
   home = CODEX_HOME,
+  files?: CodexConfigFiles,
 ): SessionInfo['terminalSyncHint'] {
   const remote = codexRemoteAddr(home);
   const env = home === CODEX_HOME ? '' : `CODEX_HOME=${shellQuote(home)} `;
   const cd = cwd ? `cd ${shellQuote(cwd)} && ` : '';
-  const resolvedProfile = profile ?? resolveCodexProfile(provider, model, undefined, providerOptions(home))?.name;
+  const resolvedProfile = profile ?? resolveCodexProfile(provider, model, undefined, providerOptions(home, files))?.name;
   let profileArg = resolvedProfile ? ` -p ${shellQuote(resolvedProfile)}` : '';
   // Rollouts never record the profile name, so the profile is inferred (resolveCodexProfile). When the
   // inference finds nothing but the provider is known and non-default, branch on WHERE the provider is
@@ -2328,7 +2338,7 @@ function codexTerminalSyncHint(
   const carriedProvider = !resolvedProfile && provider && provider !== 'openai' && provider !== 'default' ? provider : undefined;
   let carriedNote: string | undefined;
   if (carriedProvider) {
-    const where = resolveCodexModelProvider(carriedProvider, providerOptions(home));
+    const where = resolveCodexModelProvider(carriedProvider, providerOptions(home, files));
     if (where?.source === 'base') {
       // A `-c` value is TOML-parsed, so quote the name as a string — a provider literally named
       // `true` or `123` must not arrive as a boolean or integer.
@@ -2555,7 +2565,7 @@ export function codexRolloutLaunchSurface(meta: any): SessionLaunchSurface {
   return 'unknown';
 }
 
-function codexSessionSurface(path: string, meta: any, home: string): CodexSessionSurface {
+function codexSessionSurface(path: string, meta: any, home: string, files?: CodexConfigFiles): CodexSessionSurface {
   const firstContext = readRolloutTurnContext(path, 'head');
   const lastContext = readRolloutTurnContext(path, 'tail');
   const candidates = [lastContext, firstContext, meta, lastContext?.config, firstContext?.config, meta?.config, meta?.settings].filter(Boolean);
@@ -2569,7 +2579,7 @@ function codexSessionSurface(path: string, meta: any, home: string): CodexSessio
   const surface: CodexSessionSurface = {};
   if (modelID) surface.model = modelID;
   if (modelID && providerID) {
-    const profile = resolveCodexProfile(providerID, modelID, undefined, providerOptions(home))?.name;
+    const profile = resolveCodexProfile(providerID, modelID, undefined, providerOptions(home, files))?.name;
     surface.currentModel = { providerID, modelID, ...(profile ? { variant: profile } : {}) };
     if (reasoningEffort) surface.currentModel.reasoningEffort = reasoningEffort;
   }
@@ -2676,10 +2686,10 @@ function shellQuote(s: string): string {
 type CodexRpc = <R = any>(method: string, params: unknown, timeoutMs?: number) => Promise<R>;
 const CODEX_DAEMON_UNAVAILABLE_REASON = 'The shared Codex daemon is not running or reachable. Start it to enable terminal sync; the app can still Drive privately.';
 
-function codexSharedProviderReason(providerID?: string, home = CODEX_HOME): string | undefined {
-  const provider = providerID ?? codexDefaultProvider(providerOptions(home));
+function codexSharedProviderReason(providerID?: string, home = CODEX_HOME, files?: CodexConfigFiles): string | undefined {
+  const provider = providerID ?? codexDefaultProvider(providerOptions(home, files));
   if (provider === 'openai' || provider === 'default') return undefined;
-  const resolution = resolveCodexModelProvider(provider, providerOptions(home));
+  const resolution = resolveCodexModelProvider(provider, providerOptions(home, files));
   if (resolution?.source === 'base') return undefined;
   return `Provider ${provider} ${resolution ? `is defined only in ${resolution.file}. Define it` : 'must be defined'} in base config.toml and restart Codex to enable terminal sync; the app can still Drive privately.`;
 }
@@ -10164,10 +10174,10 @@ function codexThreadCreatedAtMs(rollout: CodexThreadRollout, meta: any): number 
 }
 
 /** The model and mode a thread runs with. A rewind's new file records none until its first turn. */
-function codexThreadSurface(rollout: CodexThreadRollout, surface: CodexSessionSurface, home: string): CodexSessionSurface {
+function codexThreadSurface(rollout: CodexThreadRollout, surface: CodexSessionSurface, home: string, files?: CodexConfigFiles): CodexSessionSurface {
   if (surface.currentModel) return surface;
   for (const { path } of [...rollout.earlier].reverse()) {
-    const before = codexSessionSurface(path, readSessionMeta(path), home);
+    const before = codexSessionSurface(path, readSessionMeta(path), home, files);
     if (before.currentModel) return before;
   }
   return surface;
@@ -10429,10 +10439,11 @@ const codexTitleCache = new SessionTitleCache<{ firstPrompt?: string }>(() => ({
   }
   if (text && !isSessionInstruction(text)) facts.firstPrompt = sessionPromptPreview(text);
 }, undefined, { stopWhen: (facts) => !!facts.firstPrompt });
-async function readCodexTitle(path: string, id: string, names: CodexTitleIndex, signal?: AbortSignal): Promise<CodexTitle> {
+/** [known] is the record's first line when the caller has it: it can be hundreds of KB long. */
+async function readCodexTitle(path: string, id: string, names: CodexTitleIndex, signal?: AbortSignal, known?: any): Promise<CodexTitle> {
   const indexed = names.get(id);
   if (indexed) return { title: indexed, titlePending: names.complete === false || undefined };
-  const meta = readSessionMeta(path);
+  const meta = known ?? readSessionMeta(path);
   const nativeLabel = codexAgentOwned(codexSessionOrigin(meta).origin)
     ? firstMetadataString([meta], ['agent_nickname', 'agentNickname']) : undefined;
   if (nativeLabel) return { title: nativeLabel, titlePending: names.complete === false || undefined };
@@ -11160,7 +11171,7 @@ interface RolloutFacts {
 }
 const ROLLOUT_FACTS_MAX = 8192;
 const rolloutFactsCache = new Map<string, RolloutFacts>();
-async function rolloutFacts(home: string, path: string, st: { size: number; mtimeMs: number }): Promise<RolloutFacts> {
+async function rolloutFacts(home: string, path: string, st: { size: number; mtimeMs: number }, files?: CodexConfigFiles): Promise<RolloutFacts> {
   const hit = rolloutFactsCache.get(path);
   if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit;
   if (rolloutFactsCache.size >= ROLLOUT_FACTS_MAX) rolloutFactsCache.clear();
@@ -11169,7 +11180,7 @@ async function rolloutFacts(home: string, path: string, st: { size: number; mtim
     size: st.size,
     mtimeMs: st.mtimeMs,
     meta,
-    surface: codexSessionSurface(path, meta, home),
+    surface: codexSessionSurface(path, meta, home, files),
     launchSurface: codexRolloutLaunchSurface(meta),
     rawStatus: (await inferRolloutRawStatus(path, st)).status,
   };
