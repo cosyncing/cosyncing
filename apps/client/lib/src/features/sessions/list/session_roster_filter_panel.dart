@@ -267,8 +267,10 @@ class _RosterFilterPanelState extends State<_RosterFilterPanel> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final counts = widget.counts(_filters);
+    // A sheet has its handle above this, a panel nothing.
+    final sheet = WindowSizeClass.of(context) == WindowSizeClass.compact;
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(16, sheet ? 0 : 16, 16, 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -278,7 +280,9 @@ class _RosterFilterPanelState extends State<_RosterFilterPanel> {
               Expanded(
                 child: Text(
                   l10n.sessionRosterFilters,
-                  style: Theme.of(context).textTheme.labelLarge,
+                  style: sheet
+                      ? Theme.of(context).textTheme.titleMedium
+                      : Theme.of(context).textTheme.labelLarge,
                 ),
               ),
               IconButton(

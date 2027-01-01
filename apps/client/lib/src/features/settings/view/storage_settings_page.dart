@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:broker_client_flutter/broker_client_flutter.dart';
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/design/components/contextual_details.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
@@ -254,19 +255,19 @@ class _StorageSettingsPageState extends ConsumerState<StorageSettingsPage> {
           const SizedBox(height: 16),
           if (_serverScope) ...[
             if (servers.isNotEmpty)
-              DropdownButton<String>(
+              AdaptivePicker<String?>(
                 key: const Key('storage-server-picker'),
-                isExpanded: true,
+                title: l10n.storageServer,
+                placeholder: l10n.storageServer,
                 value:
                     servers.any((profile) => profile.id == _selectedServer?.id)
                     ? _selectedServer?.id
                     : null,
-                hint: Text(l10n.storageServer),
-                items: [
+                options: [
                   for (final profile in servers)
-                    DropdownMenuItem(
+                    PickerOption(
                       value: profile.id,
-                      child: Text(profile.displayName),
+                      label: profile.displayName,
                     ),
                 ],
                 onChanged: (id) => setState(

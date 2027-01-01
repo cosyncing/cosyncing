@@ -35,6 +35,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   Download and Open with, and the magnifying glass finds a name in the folder. On a
   phone an open file has one bar instead of three. What kind of file it is, how large
   it is and where it lies stand in its ⋯ menu.
+- The last old drop-down lists (connection mode, proxy and address forms, joining two
+  servers, storage pages) look like the ones in Settings, every sheet has the same
+  frame, and page titles and their bars are smaller.
 
 ### Fixed
 

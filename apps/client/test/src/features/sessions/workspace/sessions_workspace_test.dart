@@ -1647,6 +1647,8 @@ void main() {
           find.byKey(const Key('sessions-workspace-global-new')),
         );
         await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(const Key('new-session-submit')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('new-session-submit')));
         await tester.pumpAndSettle();
 
@@ -1681,6 +1683,8 @@ void main() {
         await tester.tap(
           find.byKey(const Key('sessions-workspace-global-new')),
         );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(const Key('new-session-submit')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('new-session-submit')));
         for (var frame = 0; frame < 4; frame += 1) {

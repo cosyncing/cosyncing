@@ -13,6 +13,7 @@ import 'package:broker_crypto/broker_crypto.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/design/components.dart';
+import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
 import 'package:cosyncing_client/src/features/connection/controller/broker_route_coordinator.dart';
@@ -121,7 +122,7 @@ void main() {
         );
         if (auth) {
           await app.tap(
-            find.byType(DropdownButtonFormField<BrokerProxyProtocol>),
+            find.byType(AdaptivePickerFormField<BrokerProxyProtocol>),
           );
           await app.tap(find.text('SOCKS5').last);
           await app.tap(find.text(en.proxyAuthentication));
@@ -175,7 +176,7 @@ void main() {
       await app.tapKey('address-menu-LAN');
       await app.tap(find.text(en.edit));
       await app.tap(find.text(en.routesAdvanced));
-      await app.tap(find.byType(DropdownButtonFormField<String>));
+      await app.tap(find.byType(AdaptivePickerFormField<String>));
       await app.tap(find.text('SOCKS desk').last);
       await app.tap(find.widgetWithText(TextButton, en.routesTest));
       await app.waitFor(find.text(en.routesAvailable));
@@ -249,7 +250,7 @@ void main() {
         isNull,
         reason: 'Fixed mode cannot select a separately tested Direct path',
       );
-      await app.tap(find.byType(DropdownButton<BrokerRouteMode>));
+      await app.tap(find.byType(SettingsSelect<BrokerRouteMode>));
       await app.tap(find.text(en.routesAutomatic).last);
       await app.pumpUntil(
         () => coordinator.status(saved)?.activeRouteId != null,
@@ -1208,7 +1209,7 @@ void main() {
         studio.baseUri.origin,
       );
       await app.tap(find.text(en.routesAdvanced));
-      await app.tap(find.byType(DropdownButtonFormField<String>));
+      await app.tap(find.byType(AdaptivePickerFormField<String>));
       await app.tap(find.text(sharedProxy.name).last);
       await app.tap(find.widgetWithText(TextButton, en.routesTest));
       await app.waitFor(find.text(en.routesAvailable));
@@ -1227,7 +1228,7 @@ void main() {
         isNull,
         reason: 'Conflicting Direct/proxy paths require an explicit choice',
       );
-      await app.tap(find.byType(DropdownButton<String>).last);
+      await app.tap(find.byType(AdaptivePicker<String?>).last);
       await app.tap(find.text('Office path · Office proxy').last);
       await app.tap(find.widgetWithText(FilledButton, en.routesMerge));
       await app.waitFor(find.text(en.routesRecoveredTitle));

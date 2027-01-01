@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/errors/localized_user_facing_error.dart';
 import 'package:cosyncing_client/src/errors/user_facing_error.dart';
@@ -67,10 +68,8 @@ Future<NewSessionFlowResult?> showNewSessionSheet(
   String initialDirectory = '',
   String? projectName,
 }) {
-  return showModalBottomSheet<NewSessionFlowResult>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
+  return showAppSheet<NewSessionFlowResult>(
+    context,
     builder: (context) => _NewSessionSheet(
       initialDirectory: initialDirectory,
       projectName: projectName,
@@ -586,7 +585,7 @@ class _NewSessionSheetState extends ConsumerState<_NewSessionSheet> {
           children: [
             SelectableText(
               l10n.newSessionTitle,
-              style: Theme.of(context).textTheme.titleLarge,
+              style: Theme.of(context).textTheme.titleMedium,
             ),
             if (destination != null)
               Padding(

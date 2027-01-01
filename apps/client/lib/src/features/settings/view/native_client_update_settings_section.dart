@@ -1,5 +1,6 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/platform/update/android_client_update.dart';
 import 'package:cosyncing_client/src/platform/update/android_update_operation.dart';
 import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
@@ -13,10 +14,8 @@ Future<bool> _confirmAppDownload(
   required bool android,
 }) async {
   final l = AppLocalizations.of(context);
-  return await showModalBottomSheet<bool>(
-        context: context,
-        showDragHandle: true,
-        isScrollControlled: true,
+  return await showAppSheet<bool>(
+        context,
         builder: (context) => SafeArea(
           child: SingleChildScrollView(
             child: Padding(

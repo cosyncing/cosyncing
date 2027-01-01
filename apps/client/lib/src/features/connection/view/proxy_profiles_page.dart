@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/design/components/contextual_details.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_route_store.dart';
@@ -382,7 +383,7 @@ class _ProxyEditorState extends ConsumerState<_ProxyEditor> {
                 onChanged: (_) => _changed(),
               ),
               const SizedBox(height: 12),
-              DropdownButtonFormField<BrokerProxyProtocol>(
+              AdaptivePickerFormField<BrokerProxyProtocol>(
                 initialValue: _protocol,
                 decoration: InputDecoration(labelText: l.proxyProtocol),
                 items: [

@@ -46,6 +46,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('GPT Test').last);
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('new-session-start')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('new-session-start')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Repeat daily').last);
@@ -182,6 +184,8 @@ void main() {
       findsOneWidget,
     );
 
+    await tester.ensureVisible(find.byKey(const Key('new-session-start')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('new-session-start')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Repeat daily').last);
@@ -534,6 +538,8 @@ void main() {
       await tester.pumpAndSettle();
       // B's remembered model still applies and is submitted.
       expect(find.text('Second broker model'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('new-session-submit')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('new-session-submit')));
       await tester.pumpAndSettle();
       expect(second.createdModel?.modelID, 'second-model');
@@ -588,6 +594,8 @@ void main() {
     // The remembered codex model is not resurrected, and nothing is sent.
     expect(find.text('GPT Test'), findsNothing);
     expect(find.text(en.newSessionModelDefault), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('new-session-submit')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('new-session-submit')));
     await tester.pumpAndSettle();
     expect(fake.createCalls, 1);
@@ -606,6 +614,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(en.newSessionModelDefault), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('new-session-submit')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('new-session-submit')));
     await tester.pumpAndSettle();
     expect(fake.createCalls, 1);
@@ -628,6 +638,8 @@ void main() {
     await tester.tap(find.byKey(const Key('open-project-new')));
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.byKey(const Key('new-session-submit')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('new-session-submit')));
     await tester.pumpAndSettle();
     expect(fake.createCalls, 1);
@@ -651,6 +663,8 @@ void main() {
     await tester.tap(find.byKey(const Key('open-project-new')));
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.byKey(const Key('new-session-submit')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('new-session-submit')));
     await tester.pumpAndSettle();
     expect(fake.createdModel, isNull);
@@ -676,6 +690,8 @@ void main() {
     await tester.tap(_modelDropdown());
     await tester.pumpAndSettle();
     await tester.tap(find.text(en.newSessionModelDefault).last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('new-session-submit')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('new-session-submit')));
     await tester.pumpAndSettle();

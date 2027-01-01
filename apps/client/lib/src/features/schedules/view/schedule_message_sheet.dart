@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/schedules/controller/schedule_controller.dart';
 import 'package:cosyncing_client/src/features/schedules/model/schedule_timing.dart';
 import 'package:cosyncing_client/src/features/schedules/view/schedule_date_time_field.dart';
@@ -17,10 +18,8 @@ Future<ScheduleRecord?> showScheduleMessageSheet(
   required String sessionTitle,
   required String text,
 }) {
-  return showModalBottomSheet<ScheduleRecord>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
+  return showAppSheet<ScheduleRecord>(
+    context,
     builder: (context) => _ScheduleMessageSheet(
       tool: tool,
       sessionId: sessionId,
@@ -35,10 +34,8 @@ Future<ScheduleUpdate?> showScheduleMessageEditSheet(
   BuildContext context, {
   required ScheduleRecord schedule,
 }) {
-  return showModalBottomSheet<ScheduleUpdate>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
+  return showAppSheet<ScheduleUpdate>(
+    context,
     builder: (context) => _ScheduleMessageSheet(
       tool: schedule.tool,
       sessionId: schedule.sessionId ?? '',
@@ -169,7 +166,7 @@ class _ScheduleMessageSheetState extends ConsumerState<_ScheduleMessageSheet> {
               widget.schedule == null
                   ? l10n.scheduleMessageCreateTitle
                   : l10n.scheduleMessageEditTitle,
-              style: Theme.of(context).textTheme.titleLarge,
+              style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 6),
             SelectableText(

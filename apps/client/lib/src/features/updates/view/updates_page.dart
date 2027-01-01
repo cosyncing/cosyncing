@@ -108,10 +108,8 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
     var includeApp = app;
     final acknowledged = <String>{};
     unawaited(_run(() => controller.review(targets, app: includeApp)));
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
+    await showAppSheet<void>(
+      context,
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheetState) => Consumer(
           builder: (context, ref, _) {
@@ -263,7 +261,7 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
             onPressed: current == null || current.checking || current.working
                 ? null
                 : () => unawaited(_run(_checkAll)),
-            icon: const Icon(Icons.refresh, size: 18),
+            icon: const StrokeIcon(StrokeGlyph.refresh),
           ),
           const SizedBox(width: 8),
         ],

@@ -124,7 +124,7 @@ class _AttentionPageState extends ConsumerState<AttentionPage> {
                 key: const Key('attention-back-to-sessions'),
                 tooltip: l10n.attentionPageBackToSessions,
                 onPressed: () => context.go(sessionsRoute),
-                icon: const Icon(Icons.arrow_back),
+                icon: const StrokeIcon(StrokeGlyph.back, size: 20),
               )
             : WorkspaceFrameScope.leadingButton(context),
         title: SelectionArea(child: Text(l10n.attentionPageTitle)),
@@ -132,13 +132,13 @@ class _AttentionPageState extends ConsumerState<AttentionPage> {
           IconButton(
             tooltip: l10n.settingsCategoryNotificationsTitle,
             onPressed: () => context.push(notificationSettingsRoute),
-            icon: const Icon(Icons.settings_outlined),
+            icon: const StrokeIcon(StrokeGlyph.settings),
           ),
           IconButton(
             key: const Key('attention-refresh'),
             tooltip: l10n.attentionPageRefresh,
             onPressed: () => ref.invalidate(attentionInboxProvider),
-            icon: const Icon(Icons.refresh),
+            icon: const StrokeIcon(StrokeGlyph.refresh),
           ),
         ],
       ),
@@ -323,7 +323,10 @@ class _AttentionPageState extends ConsumerState<AttentionPage> {
                                   _activityFocus.requestFocus();
                                 }
                               },
-                              icon: const Icon(Icons.south, size: 18),
+                              icon: const StrokeIcon(
+                                StrokeGlyph.arrowRight,
+                                quarterTurns: 1,
+                              ),
                             ),
                             TextButton(
                               key: const Key('attention-clear-inbox'),
@@ -664,13 +667,13 @@ class _AttentionEventCard extends ConsumerWidget {
           key: Key('attention-mark-read-${event.id}'),
           tooltip: l10n.inboxEnhancementMarkRead,
           onPressed: () => _markRead(context, ref),
-          icon: const Icon(Icons.done, size: 18),
+          icon: const StrokeIcon(StrokeGlyph.check),
         ),
       IconButton(
         key: Key('attention-dismiss-${event.id}'),
         tooltip: l10n.attentionPageDismiss,
         onPressed: () => _dismiss(context, ref),
-        icon: const Icon(Icons.close, size: 18),
+        icon: const StrokeIcon(StrokeGlyph.close),
       ),
     ];
     final text = Column(
@@ -732,7 +735,7 @@ class _AttentionEventCard extends ConsumerWidget {
               if (event.agent case final agent?)
                 UsageAgentLogo(tool: agent, size: 20)
               else
-                Icon(Icons.notifications_outlined, color: accent, size: 20),
+                StrokeIcon(StrokeGlyph.bell, color: accent, size: 20),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -964,9 +967,9 @@ class _EmptyAttentionInbox extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.notifications_none_rounded,
-                size: 52,
+              StrokeIcon(
+                StrokeGlyph.bell,
+                size: 48,
                 color: tokens.accent,
               ),
               const SizedBox(height: 16),

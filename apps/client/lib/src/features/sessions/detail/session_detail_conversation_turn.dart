@@ -246,10 +246,8 @@ Future<void> _showTurnTelemetry(BuildContext context, ConversationTurn turn) {
   final compact = WindowSizeClass.of(context) == WindowSizeClass.compact;
   final content = _TurnTelemetryContent(turn: turn);
   if (compact) {
-    return showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
+    return showAppSheet<void>(
+      context,
       builder: (context) {
         final theme = Theme.of(context);
         return SafeArea(

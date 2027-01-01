@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_pins_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
@@ -47,9 +48,8 @@ class PinOrderButton extends StatelessWidget {
   Future<void> _reorder(BuildContext context) async {
     final l = AppLocalizations.of(context);
     final order = visible.keys.toList();
-    final done = await showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: true,
+    final done = await showAppSheet<bool>(
+      context,
       builder: (context) => SafeArea(
         minimum: const EdgeInsets.only(bottom: 12),
         child: StatefulBuilder(
@@ -57,15 +57,13 @@ class PinOrderButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    Expanded(child: Text(l.filePinned)),
-                    TextButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: Text(l.done),
-                    ),
-                  ],
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: SheetHeading(
+                  MenuHeading(title: l.filePinned),
+                  trailing: TextButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: Text(l.done),
+                  ),
                 ),
               ),
               Flexible(
@@ -93,7 +91,7 @@ class PinOrderButton extends StatelessWidget {
                         index: index,
                         child: const SizedBox.square(
                           dimension: 40,
-                          child: Icon(Icons.drag_handle, size: 20),
+                          child: Center(child: StrokeIcon(StrokeGlyph.menu)),
                         ),
                       ),
                       title: Text(

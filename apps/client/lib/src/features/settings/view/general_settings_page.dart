@@ -1,5 +1,6 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/settings/controller/debug_views_controller.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
 import 'package:cosyncing_client/src/features/voice/controller/read_aloud_rate_controller.dart';
@@ -33,7 +34,7 @@ class GeneralSettingsPage extends ConsumerWidget {
             tiles: [
               SettingsLinkTile(
                 tileKey: const Key('settings-general-updates'),
-                icon: Icons.system_update_alt,
+                icon: StrokeGlyph.download,
                 title: l10n.updatesTitle,
                 subtitle: ref.watch(clientIsWebProvider)
                     ? l10n.updatesServersSubtitle
@@ -50,14 +51,14 @@ class GeneralSettingsPage extends ConsumerWidget {
             tiles: [
               SettingsLinkTile(
                 tileKey: const Key('settings-storage'),
-                icon: Icons.storage_outlined,
+                icon: StrokeGlyph.storage,
                 title: l10n.storageTitle,
                 subtitle: l10n.storageSubtitle,
                 onTap: () => context.push(storageSettingsRoute),
               ),
               SettingsLinkTile(
                 tileKey: const Key('settings-keyboard-shortcuts'),
-                icon: Icons.keyboard_alt_outlined,
+                icon: StrokeGlyph.keyboard,
                 title: l10n.keyboardShortcutsTitle,
                 subtitle: l10n.settingsKeyboardShortcutsSubtitle,
                 onTap: () => context.push(keyboardShortcutsRoute),
@@ -70,13 +71,13 @@ class GeneralSettingsPage extends ConsumerWidget {
             tiles: [
               SettingsLinkTile(
                 tileKey: const Key('settings-scheduled-sends'),
-                icon: Icons.event_outlined,
+                icon: StrokeGlyph.calendar,
                 title: l10n.settingsScheduledSendsTitle,
                 subtitle: l10n.settingsScheduledSendsSubtitle,
                 onTap: () => context.push(scheduledSendsRoute),
               ),
               SettingsLinkTile(
-                icon: Icons.sync_alt_outlined,
+                icon: StrokeGlyph.transfers,
                 title: l10n.settingsTransfersTitle,
                 subtitle: l10n.settingsTransfersSubtitle,
                 onTap: () => context.push(transfersRoute),
@@ -87,7 +88,7 @@ class GeneralSettingsPage extends ConsumerWidget {
           SettingsRow(
             stackTrailing: true,
             key: const Key('settings-read-aloud-rate'),
-            leading: const Icon(Icons.record_voice_over_outlined),
+            leading: const StrokeIcon(StrokeGlyph.speak, size: 20),
             title: Text(l10n.readAloudSpeed),
             subtitle: Text(l10n.settingsReadAloudSpeedSubtitle),
             trailing: SettingsSelect<double>(

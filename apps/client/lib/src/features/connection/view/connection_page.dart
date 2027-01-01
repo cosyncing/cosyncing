@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/components/contextual_details.dart';
 import 'package:cosyncing_client/src/features/connection/model/connection_state.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
@@ -143,7 +144,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage>
                 key: const Key('connection-back-to-sessions'),
                 tooltip: l10n.backToSessions,
                 onPressed: () => context.go(sessionsRoute),
-                icon: const Icon(Icons.arrow_back),
+                icon: const StrokeIcon(StrokeGlyph.back, size: 20),
               )
             : WorkspaceFrameScope.leadingButton(context),
         title: Text(
