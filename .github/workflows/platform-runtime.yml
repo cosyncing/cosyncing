@@ -46,18 +46,35 @@ jobs:
           avdmanager_path="$sdk_root/cmdline-tools/latest/bin/avdmanager"
           emulator_path="$sdk_root/emulator/emulator"
           adb_path="$sdk_root/platform-tools/adb"
-          for executable in "$sdkmanager_path" "$avdmanager_path" "$emulator_path" "$adb_path"; do
-            test -x "$executable"
-          done
+          need() {
+            for executable in "$@"; do
+              test -x "$executable" || { echo "::error::Missing $executable"; exit 1; }
+            done
+          }
+          need "$sdkmanager_path" "$avdmanager_path"
 
+          # The hosted image has no emulator until this installs it.
           "$sdkmanager_path" "platform-tools" "emulator" "platforms;android-35" "system-images;android-35;google_apis;x86_64"
+          need "$emulator_path" "$adb_path"
+
+          # Without /dev/kvm an x86_64 system does not start in time.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+          # avdmanager and the emulator look in different folders by default.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           printf 'no\n' | "$avdmanager_path" create avd --force --name cosyncing-ci --package "system-images;android-35;google_apis;x86_64"
-          "$emulator_path" -avd cosyncing-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect &
-          "$adb_path" wait-for-device
+          emulator_log="$RUNNER_TEMP/emulator.log"
+          "$emulator_path" -avd cosyncing-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$emulator_log" 2>&1 &
+          emulator_pid=$!
           boot_deadline=$((SECONDS + 300))
           until [[ "$("$adb_path" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do
-            if ((SECONDS >= boot_deadline)); then
+            if ((SECONDS >= boot_deadline)) || ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo "::error::The Android emulator did not start."
               "$adb_path" devices -l
+              tail -n 100 "$emulator_log"
               exit 1
             fi
             sleep 2
