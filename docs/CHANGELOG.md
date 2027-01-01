@@ -11,6 +11,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Fixed
+
+- In the phone app, the one-time card that offers notifications no longer stands on
+  black, and it makes way while you type instead of leaving a gap under the message
+  box.
+
 ## 0.19.0 — 2027-01-02
 
 ### Changed

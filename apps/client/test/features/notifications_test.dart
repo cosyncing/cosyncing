@@ -78,11 +78,23 @@ void main() {
         desk.publish(sessionId: 's2', sessionTitle: 'Refactor build');
         final app = await device.launch();
 
-        // The first-run card asks; opting in asks the OS once.
-        expect(
-          find.byKey(const Key('notification-onboarding-banner')),
-          findsOneWidget,
+        // The first-run card asks, on the color of the page; it makes way for
+        // the keyboard. Opting in asks the OS once.
+        final card = find.byKey(const Key('notification-onboarding-banner'));
+        expect(card, findsOneWidget);
+        final behind = app.tester.widget<ColoredBox>(
+          find.ancestor(of: card, matching: find.byType(ColoredBox)).first,
         );
+        expect(
+          behind.color,
+          Theme.of(app.tester.element(card)).scaffoldBackgroundColor,
+        );
+        app.tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+        await app.tester.pump();
+        expect(card, findsNothing);
+        app.tester.view.resetViewInsets();
+        await app.tester.pump();
+        expect(card, findsOneWidget);
         await app.tapKey('notification-onboarding-enable');
         expect(os.permissionPrompts, 1);
         expect(
