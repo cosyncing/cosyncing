@@ -10,11 +10,11 @@ permissions:
   actions: read
 
 env:
-  TRIAL_FROM: 0.17.0
+  TRIAL_FROM: 0.18.0
   # Empty: put the package of a rehearsal in place of the installed app.
-  TRIAL_TO: 0.18.0
+  TRIAL_TO: ''
   TRIAL_PLACED: 0.18.0
-  TRIAL_RUN: 53100655615
+  TRIAL_RUN: 53121781286
 
 jobs:
   upgrade:
@@ -28,12 +28,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, mode: upgrade, end: quit }
-          - { os: windows-2025, mode: upgrade, end: quit }
-          - { os: macos-15, mode: upgrade, end: quit }
-          - { os: ubuntu-24.04, mode: fresh, end: quit }
-          - { os: windows-2025, mode: fresh, end: quit }
-          - { os: macos-15, mode: fresh, end: quit }
+          - { os: macos-15, mode: sign-in-fresh, end: quit }
+          - { os: macos-15, mode: sign-in-allow, end: quit }
+          - { os: macos-15, mode: sign-in-deny, end: quit }
+          - { os: windows-2025, mode: sign-in-fresh, end: kill }
+          - { os: windows-2025, mode: sign-in-old, end: quit }
+          - { os: ubuntu-24.04, mode: sign-in-fresh, end: kill }
+          - { os: ubuntu-24.04, mode: sign-in-old, end: quit }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -51,7 +52,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p output/client-release
-          gh release download client-v$TRIAL_PLACED --repo cosyncing/cosyncing --dir output/client-release --pattern '*linux-x64.tar.gz' --pattern '*-unsigned.zip'
+          case "$RUNNER_OS" in Linux) name=desktop-linux-x64 ;; macOS) name=desktop-macos-arm64-unsigned ;; Windows) name=desktop-windows-x64-unsigned ;; esac
+          gh run download $TRIAL_RUN --repo cosyncing/cosyncing --dir output/client-release --name $name
+          find output/client-release -type f
           ls output/client-release
           mkdir -p output/built
           case "$RUNNER_OS" in

@@ -82,7 +82,7 @@ async function stop() {
 const ending = process.env.TRIAL_END || 'quit';
 async function end(view: Awaited<ReturnType<typeof page>>) {
   const state = join(windows ? process.env.APPDATA! : join(homedir(), '.config'), 'cosyncing-desktop', 'Local State');
-  const key = () => existsSync(state) && readFileSync(state, 'utf8').includes('os_crypt');
+  const key = () => existsSync(state) && readFileSync(state, 'utf8').includes('encrypted_key');
   const before = key();
   if (ending === 'hold') await Bun.sleep(20_000);
   if (ending === 'quit') {
@@ -138,7 +138,97 @@ async function page() {
   };
 }
 
+// --- how sign-ins are kept -------------------------------------------------
+const state = mac ? join(homedir(), 'Library/Application Support/cosyncing-desktop') : windows ? join(process.env.APPDATA!, 'cosyncing-desktop') : join(homedir(), '.config/cosyncing-desktop');
+const sealed = () => (JSON.parse(readFileSync(join(state, 'servers.json'), 'utf8')) as { sealed?: string }[]).map(row => row.sealed ?? '');
+const kinds = () => sealed().map(text => text.startsWith('mac1:') ? 'own key' : text ? 'system store' : 'none');
+async function put(root: string) {
+  rmSync(place, { recursive: true, force: true });
+  if (mac) await run('', ['ditto', root, place]); else cpSync(root, place, { recursive: true });
+}
+const hash = async (path: string) => /CDHash=(\w+)/.exec((await run('', ['/usr/bin/codesign', '-dvvv', path])).err)?.[1];
+// How many questions of the system are on screen.
+const questions = async () => Number((await run('', ['osascript', '-e', 'tell application "System Events" to count windows of process "SecurityAgent"'])).out.trim() || 0);
+async function opens(name: string, want = true) {
+  open('--remote-debugging-port=9333');
+  let asked = 0;
+  const watch = mac ? setInterval(async () => { asked = Math.max(asked, await questions()); }, 1000) : undefined;
+  if (mac && !want) {
+    await Bun.sleep(8000);
+    await picture(name + '-question');
+    for (let i = 0, refused = 0; i < 8; i++) {
+      const { code } = await run('', ['osascript', '-e', 'tell application "System Events" to tell process "SecurityAgent" to click button "Deny" of window 1']);
+      if (code === 0) refused++; else if (refused) break;
+      await Bun.sleep(2500);
+    }
+  }
+  const view = await page();
+  if (want) await until('connection', () => connected(view), 60).catch(() => 0);
+  else await Bun.sleep(5000);
+  clearInterval(watch);
+  await view.shot(name); await picture(name + '-screen');
+  note(name + (want ? ': connected' : ': opens without the sign-in'), await connected(view) === want, clean(await view.text()).slice(0, 120));
+  if (mac) note(name + (want ? ': no question' : ': macOS asked'), want ? !asked : asked > 0, asked);
+  note(name + ': kept as', true, kinds());
+  return view;
+}
+async function signIns() {
+  const root = join(built, readdirSync(built)[0]!);
+  const made = await install(from);
+  note('install ' + from, made.code === 0, made.code);
+  const setup = await cosy('setup', 'setup', '--yes', '--accept-managed-runtime-ownership');
+  note('server runs', (await until('server', health, 90)).ok === true, setup.code);
+  const mode = process.env.TRIAL_MODE;
+  if (mode === 'sign-in-allow') {
+    // A keychain of our own, and an entry of the old kind that the named programs may read: what "Always Allow" leads to.
+    const chain = join(homedir(), 'Library/Keychains/trial.keychain-db');
+    const tool = (...args: string[]) => run('', ['/usr/bin/security', ...args]);
+    await tool('create-keychain', '-p', 'test', chain); await tool('list-keychains', '-d', 'user', '-s', chain);
+    await tool('default-keychain', '-d', 'user', '-s', chain); await tool('unlock-keychain', '-p', 'test', chain); await tool('set-keychain-settings', chain);
+    const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64');
+    for (const account of ['cosyncing', 'cosyncing Key']) await tool('add-generic-password', '-A', '-s', 'cosyncing Safe Storage', '-a', account, '-w', secret, chain);
+    const allowed = ['apple-tool:', 'apple:', 'cdhash:' + await hash(place), 'cdhash:' + await hash(root)].join(',');
+    const set = await tool('set-generic-password-partition-list', '-S', allowed, '-s', 'cosyncing Safe Storage', '-k', 'test', chain);
+    note('old entry may be read by both', set.code === 0, set.code);
+  }
+  if (mode === 'sign-in-fresh') await put(root);
+  const paired = await offer();
+  const began = Date.now();
+  open('--remote-debugging-port=9333');
+  let view = await page();
+  await until('pairing', paired, 60).catch(error => note('app took the offer', false, String(error)));
+  await until('paired server', () => view.run('window.workspace.list().then(l=>l.length)'), 30).catch(() => 0);
+  note('first sign-in saved', kinds().length === 1, { seconds: Math.round((Date.now() - began) / 1000), kept: kinds() });
+  if (mode !== 'sign-in-fresh') await Bun.sleep(15_000);
+  await end(view);
+  if (mode !== 'sign-in-fresh') await put(root);
+  const before = sealed()[0];
+  view = await opens('1-new-app', mode !== 'sign-in-deny');
+  if (mode === 'sign-in-deny') note('refusing changed nothing', sealed()[0] === before);
+  else if (mac) note('sign-in has our own key now', kinds()[0] === 'own key', kinds());
+  await end(view);
+  if (mac && mode !== 'sign-in-deny') {
+    if (mode === 'sign-in-allow') for (let i = 0; i < 2; i++) await run('', ['/usr/bin/security', 'delete-generic-password', '-s', 'cosyncing Safe Storage']);
+    // The next version: another program to macOS.
+    const first = await hash(place);
+    writeFileSync(join(place, 'Contents/Resources/README.md'), 'The next version.\n');
+    const signed = await run('', ['/usr/bin/codesign', '--force', '--deep', '--sign', '-', place]);
+    note('another program to macOS', signed.code === 0 && first !== await hash(place), { code: signed.code });
+  }
+  if (mode !== 'sign-in-deny') {
+    view = await opens('2-next-version');
+    await end(view);
+    view = await opens('3-reopened');
+    view.close();
+  }
+  await stop();
+}
+
 try {
+  if (process.env.TRIAL_MODE?.startsWith('sign-in')) {
+    await signIns();
+    process.exit(steps.every(s => s.ok) ? 0 : 1);
+  }
   const manifest = release(to) + 'release-manifest.json';
   const electron = !!built || Number(to.split('.')[1]) >= 17;
 
