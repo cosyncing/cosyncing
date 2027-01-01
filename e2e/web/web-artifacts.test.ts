@@ -97,6 +97,18 @@ const transcriptDownload = (page: Page): Locator =>
 const transcriptFile = (page: Page, name: string): Locator =>
   page.getByRole('button', { name: new RegExp(`(?:^|\\s)${name.replaceAll('.', '\\.')}\\s+Sent to you\\b`) });
 
+/** A file's row in the Files view: its name and its size. The folder stands below what was sent. */
+const folderFile = (page: Page, name: string): Locator =>
+  page.getByRole('button', { name: new RegExp(`^${name.replaceAll('.', '\\.')}(?:\\s+[\\d.,]+ (?:bytes?|[KMG]B))?$`) }).last();
+
+/** Closes the open document: a button of its bar, on a phone an entry of its menu. */
+async function closeDocument(page: Page): Promise<void> {
+  if ((page.viewportSize()?.width ?? 1440) < 840) {
+    await page.getByRole('button', { name: 'More file actions', exact: true }).click();
+  }
+  await page.getByRole('button', { name: 'Close', exact: true }).last().click();
+}
+
 const sessionTab = (page: Page, title: string): Locator => page.locator(`[role="group"][aria-label="${title}"]`);
 
 async function openView(page: Page, view: 'Chat' | 'Files'): Promise<void> {
@@ -203,7 +215,7 @@ describe('delivered files in the web client', () => {
       phase('owner open');
       expect(page.frames()).toHaveLength(1);
       await openView(page, 'Files');
-      await page.getByRole('button', { name: 'Preview file', exact: true }).first().click();
+      await folderFile(page, 'dashboard.html').click();
       const child = () => page.frameLocator('iframe').frameLocator('iframe');
       await child().locator('body[data-ready="yes"]').waitFor();
       phase('initial document ready');
@@ -256,7 +268,7 @@ describe('delivered files in the web client', () => {
       phase('compact workspace ready');
       await child().locator('body[data-ready="yes"]').waitFor();
       expect(page.frames()).toHaveLength(3);
-      await page.getByRole('button', { name: 'Close', exact: true }).last().click();
+      await closeDocument(page);
       await eventually(() => page.frames().length === 1, { what: 'close removes every frame' });
       phase('compact preview closed');
       // Closing persists asynchronously, then publishes its Undo notice.
@@ -269,7 +281,7 @@ describe('delivered files in the web client', () => {
       await page.setViewportSize({ width: 1440, height: 1000 });
       await showSessions.waitFor({ state: 'hidden' });
       await openView(page, 'Files');
-      await page.getByRole('button', { name: 'Preview file', exact: true }).first().click();
+      await folderFile(page, 'dashboard.html').click();
       await child().locator('body[data-ready="yes"]').waitFor();
       phase('wide preview restored');
       await openFromRoster(page, f.b.url, 'Artifact owner');
@@ -303,7 +315,7 @@ describe('delivered files in the web client', () => {
       writeFileSync(join(f.workspace, 'b-review.html'), review('B'));
       const child = () => page.frameLocator('iframe').frameLocator('iframe');
       const open = async (index: number): Promise<void> => {
-        await page.getByRole('button', { name: 'Preview file', exact: true }).nth(index).click();
+        await folderFile(page, ['a-review.html', 'b-review.html'][index]!).click();
         await child().locator('body[data-ready="yes"]').waitFor();
       };
       const close = async (): Promise<void> => {
@@ -411,7 +423,7 @@ describe('delivered files in the web client', () => {
           <script>document.body.dataset.ready='yes'</script></body></html>`);
         await openFromRoster(page, f.a.url, 'Artifact owner');
         await openView(page, 'Files');
-        await page.getByRole('button', { name: 'Preview file', exact: true }).first().click();
+        await folderFile(page, 'attack.xhtml').click();
         const inner = page.frameLocator('iframe').frameLocator('iframe');
         await inner.locator('body[data-ready="yes"]').waitFor();
         const frame = page.frames().find((frame) => frame.parentFrame()?.parentFrame())!;
@@ -478,15 +490,14 @@ describe('delivered files in the web client', () => {
       await openView(page, 'Files');
       await review('files-before-preview');
       if (process.env.FILE_PREVIEW_REVIEW === '1') writeFileSync('output/review/file-previews/files-semantics.txt', await page.locator('body').innerText());
-      await page.getByRole('button', { name: 'Preview file', exact: true }).nth(3).waitFor();
+      await folderFile(page, 'report.txt').waitFor();
       expect(mediaRequests).toHaveLength(0);
       expect(engineRequests).toHaveLength(0);
       const preview = async (name: string): Promise<void> => {
-        const index = ['clip.webm', 'document.pdf', 'picture.png', 'report.txt'].indexOf(name);
-        await page.getByRole('button', { name: 'Preview file', exact: true }).nth(index).click();
+        await folderFile(page, name).click();
       };
       const close = async (count: number): Promise<void> => {
-        await page.getByRole('button', { name: 'Close', exact: true }).last().click();
+        await closeDocument(page);
         // Dismiss the close notice before reviewing the next file: its Close
         // button is separate from the next preview's Close button.
         const undo = page.getByRole('button', { name: 'Undo', exact: true });
@@ -591,7 +602,7 @@ describe('delivered files in the web client', () => {
       await waitForFlutter(page);
       await transcriptDownload(page).waitFor();
       await openView(page, 'Files');
-      await page.getByRole('group', { name: /^File artifacts \(1\)\s+report\.txt/ }).waitFor();
+      await folderFile(page, 'report.txt').waitFor();
       expect(await transcriptFile(page, 'report.txt').count()).toBe(1);
     });
   });
@@ -607,8 +618,7 @@ describe('delivered files in the web client', () => {
       });
       await openView(page, 'Files');
       await eventually(() => failures > 0, { what: 'the Files view to hit its failing route' });
-      await page.getByRole('group', { name: /^File artifacts \(1\)\s+report\.txt/ })
-        .getByRole('button', { name: 'Download', exact: true }).waitFor();
+      await folderFile(page, 'report.txt').waitFor();
       await transcriptDownload(page).waitFor();
       await openView(page, 'Chat');
       await page.unrouteAll({ behavior: 'wait' });

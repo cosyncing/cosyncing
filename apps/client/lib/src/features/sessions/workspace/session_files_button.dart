@@ -31,6 +31,7 @@ class SessionFilesButton extends ConsumerWidget {
     required this.reading,
     required this.onRead,
     required this.onBrowse,
+    this.browsing = false,
     super.key,
   });
 
@@ -42,6 +43,9 @@ class SessionFilesButton extends ConsumerWidget {
 
   /// Whether a document currently fills the main body.
   final bool reading;
+
+  /// Whether the session's folder fills it.
+  final bool browsing;
 
   /// Shows the selected document.
   final VoidCallback onRead;
@@ -58,6 +62,7 @@ class SessionFilesButton extends ConsumerWidget {
     final open =
         state?.forSession(session).where((p) => p is! SessionPanelKey).length ??
         0;
+    if (browsing && open == 0) return const SizedBox.shrink();
     final l10n = AppLocalizations.of(context);
     final t = context.tokens;
     final extent = WindowSizeClass.of(context) == WindowSizeClass.compact

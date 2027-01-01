@@ -89,7 +89,9 @@ async function view(page: Page, name: string) {
 }
 async function openPreview(page: Page, interactive: boolean) {
   const start = performance.now();
-  await page.getByRole('button', { name: 'Preview file', exact: true }).first().click();
+  // The baseline has a button per row, the candidate opens the row itself.
+  await page.getByRole('button', { name: 'Preview file', exact: true })
+    .or(page.getByRole('button', { name: /^\S+\.html\s+[\d.,]+ (?:bytes?|[KMG]B)$/ })).first().click();
   const child = await readyDocument(page, interactive);
   return { openMs: performance.now() - start, child };
 }

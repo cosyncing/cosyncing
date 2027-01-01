@@ -29,6 +29,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/artifact_pane.d
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_html_handoff.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_open_with.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/file_viewer_bar.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_viewer_pane.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_storage.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_descriptor.dart';
@@ -264,6 +265,12 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
 
   /// Whether the reader is on the way down through the conversation.
   final ValueNotifier<bool> _readingDown = ValueNotifier(false);
+
+  /// Whether the field that narrows the folder by name is open.
+  final ValueNotifier<bool> _narrowingFiles = ValueNotifier(false);
+
+  /// What the open file puts into the bar above it.
+  final ValueNotifier<FileViewerBarParts?> _fileBar = ValueNotifier(null);
 
   /// Where the bar was put last, when it stands outside this page.
   SessionBars? _bars;
@@ -689,6 +696,8 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
   @override
   void dispose() {
     _readingDown.dispose();
+    _narrowingFiles.dispose();
+    _fileBar.dispose();
     _bars?.remove(_barKey);
     final binding = _sidePanelBinding;
     final sideContainer = _providerContainer;
@@ -2917,6 +2926,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
             !_bootstrapBlocksChat(state)
         ? _openSessionSearch
         : null;
+    final browsing = !readingFile && effectiveView == _SessionDetailView.files;
     final viewMenu = _SessionViewMenu(
       view: readingFile ? _SessionDetailView.files : effectiveView,
       showTerminal: showTerminalTab,
@@ -2978,12 +2988,19 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
       onBack: isSubView ? back : null,
       onPopRoute: _popRouteCallback(),
       hole: barPlace?.hole,
-      onFind: findInSession,
-      onChanges: () => _selectView(_SessionDetailView.changes),
+      onFind: browsing
+          ? () => _narrowingFiles.value = !_narrowingFiles.value
+          : findInSession,
+      findLabel: browsing ? l10n.sessionFilesNarrow : null,
+      onChanges: readingFile || browsing
+          ? null
+          : () => _selectView(_SessionDetailView.changes),
+      file: readingFile ? _fileBar : null,
       files: SessionFilesButton(
         session: _key,
         documents: narrowFiles,
         reading: readingFile,
+        browsing: effectiveView == _SessionDetailView.files,
         onRead: () =>
             ref
                     .read(
@@ -3223,6 +3240,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                         builder: () => _PageTabContent(
                           child: _FilesPanel(
                             key: const Key('session-detail-tab-panel-files'),
+                            narrowing: _narrowingFiles,
                             sessionKey: _key,
                             sessionLabel: '${_key.tool} · $visibleTitle',
                             isConnected: isConnected,
@@ -3278,7 +3296,13 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                             : const SizedBox.shrink(),
                       ),
                       if (readingFile)
-                        FilePaneSurface(session: _key, showTabs: false)
+                        FileViewerBarScope(
+                          parts: _fileBar,
+                          child: FilePaneSurface(
+                            session: _key,
+                            showTabs: false,
+                          ),
+                        )
                       else
                         const SizedBox.shrink(),
                     ],

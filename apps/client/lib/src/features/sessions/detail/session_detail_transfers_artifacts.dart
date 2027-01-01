@@ -22,51 +22,26 @@ class _ArtifactTransferSurface extends StatelessWidget {
         : transfers.sublist(0, _maxVisibleTransfers);
     final hiddenCount = transfers.length - visibleTransfers.length;
 
-    return Card(
+    return Column(
       key: const Key('session-detail-artifact-transfer-surface'),
-      color: theme.colorScheme.surfaceContainerLowest,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.sync_alt_outlined),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    l10n.sessionTransfersCount(transfers.length),
-                    style: theme.textTheme.titleSmall,
-                  ),
-                ),
-              ],
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _FilesHeading(l10n.sessionTransfersCount(transfers.length)),
+        if (hiddenCount > 0)
+          Text(
+            l10n.showingLatestEarlier(visibleTransfers.length, hiddenCount),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: context.tokens.textSecondary,
             ),
-            if (hiddenCount > 0) ...[
-              const SizedBox(height: 8),
-              SelectableText(
-                l10n.showingLatestEarlier(visibleTransfers.length, hiddenCount),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-            const SizedBox(height: 8),
-            for (var index = 0; index < visibleTransfers.length; index++) ...[
-              if (index > 0) const SizedBox(height: 4),
-              _ArtifactTransferRow(
-                transfer: visibleTransfers[index],
-                onRetryTransfer: onRetryTransfer,
-                onCancelTransfer: onCancelTransfer,
-                key: ValueKey(
-                  'session-detail-artifact-transfer-'
-                  '${visibleTransfers[index].id}',
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
+          ),
+        for (final transfer in visibleTransfers)
+          _ArtifactTransferRow(
+            transfer: transfer,
+            onRetryTransfer: onRetryTransfer,
+            onCancelTransfer: onCancelTransfer,
+            key: ValueKey('session-detail-artifact-transfer-${transfer.id}'),
+          ),
+      ],
     );
   }
 }
@@ -602,56 +577,29 @@ class _ArtifactSurface extends StatelessWidget {
       hiddenCount,
     );
 
-    return Card(
+    return Column(
       key: const Key('session-detail-artifact-surface'),
-      color: theme.colorScheme.surface,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.folder_open_outlined),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    l10n.sessionArtifactsCount(descriptors.length),
-                    style: theme.textTheme.titleSmall,
-                  ),
-                ),
-              ],
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (hiddenCount > 0)
+          Text(
+            hiddenLabel,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: context.tokens.textSecondary,
             ),
-            const SizedBox(height: 8),
-            if (hiddenCount > 0) ...[
-              SelectableText(
-                hiddenLabel,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 8),
-            ],
-            for (var index = 0; index < visibleDescriptors.length; index++) ...[
-              if (index > 0) const SizedBox(height: 4),
-              _ArtifactSurfaceMessage(
-                descriptor: visibleDescriptors[index],
-                transfers: transfers,
-                actionState: _stateForDescriptor(
-                  visibleDescriptors[index],
-                  actionStates,
-                ),
-                hasActiveBrokerClient: hasActiveBrokerClient,
-                onDownloadArtifact: onDownloadArtifact,
-                onPreviewArtifact: onPreviewArtifact,
-                sourceId:
-                    '$index-${visibleDescriptors[index].name ?? 'artifact'}',
-                key: ValueKey('session-detail-artifact-summary-item-$index'),
-              ),
-            ],
-          ],
-        ),
-      ),
+          ),
+        for (final (index, descriptor) in visibleDescriptors.indexed)
+          _ArtifactSurfaceMessage(
+            descriptor: descriptor,
+            transfers: transfers,
+            actionState: _stateForDescriptor(descriptor, actionStates),
+            hasActiveBrokerClient: hasActiveBrokerClient,
+            onDownloadArtifact: onDownloadArtifact,
+            onPreviewArtifact: onPreviewArtifact,
+            sourceId: '$index-${descriptor.name ?? 'artifact'}',
+            key: ValueKey('session-detail-artifact-summary-item-$index'),
+          ),
+      ],
     );
   }
 }
@@ -680,238 +628,106 @@ class _ArtifactSurfaceMessage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
     final name =
         descriptor.name ?? descriptor.path ?? l10n.sessionArtifactUntitled;
-    final path = descriptor.path ?? '';
-    final size = descriptor.size;
-    final hasDownloadOrFetch = descriptor.isDownloadable;
-    final hasPreview = descriptor.isPreviewCandidate;
-    final isBusy = _artifactActionIsBusy(actionState.phase);
-    final exportAttachmentMetadata = _artifactExportAttachmentMetadata(
-      l10n,
-      descriptor,
-    );
-    final canDownload =
-        hasDownloadOrFetch &&
-        !isBusy &&
-        (descriptor.isInlineDataUrl || hasActiveBrokerClient);
-    final canPreview =
-        hasPreview &&
-        hasDownloadOrFetch &&
-        !isBusy &&
-        (descriptor.isInlineDataUrl || hasActiveBrokerClient);
-    final actionHint = _artifactActionLabel(l10n, actionState);
-    final shouldShowActionHint = actionHint.isNotEmpty;
-
-    final matchingTransfer = _sessionDetailTransferForArtifactSummary(
+    final reachable = descriptor.isInlineDataUrl || hasActiveBrokerClient;
+    final fetches =
+        descriptor.isDownloadable &&
+        reachable &&
+        !_artifactActionIsBusy(actionState.phase);
+    final previews = descriptor.isPreviewCandidate && fetches;
+    final failed = actionState.phase == SessionArtifactActionPhase.error;
+    final transfer = _sessionDetailTransferForArtifactSummary(
       descriptor,
       transfers,
     );
-    // Governed by docs/architecture/client-ui.md:
-    // artifact rows reuse the transfer-row local action policy.
-    final localPath = matchingTransfer?.localFilePath;
-    final localTransferFileOpener = ref.read(localTransferFileOpenerProvider);
-    final localTransfer = matchingTransfer;
-    final localPathLabel = localTransfer?.localizedLocalPath(l10n);
-
-    return ContextualDetails(
-      label: name,
-      detail: actionState.phase == SessionArtifactActionPhase.error
-          ? (actionState.detail ?? actionState.message)
+    final localPath = transfer?.localFilePath;
+    final opener = ref.read(localTransferFileOpenerProvider);
+    final note = [
+      ..._artifactExportAttachmentMetadata(l10n, descriptor),
+      if (descriptor.isRemoved)
+        l10n.fileRemovedFromServer
+      else if (!descriptor.isDownloadable && !descriptor.isPreviewCandidate)
+        l10n.sessionArtifactNoActions,
+      if (_artifactActionLabel(l10n, actionState) case final hint
+          when hint.isNotEmpty)
+        hint,
+    ].join(' · ');
+    void download() => unawaited(onDownloadArtifact(descriptor));
+    return _FileRow(
+      key: ValueKey('session-detail-artifact-summary-item-$sourceId'),
+      glyph: StrokeGlyph.file,
+      name: name,
+      where: descriptor.path,
+      size: switch (descriptor.size) {
+        final size? => formatFileSize(l10n, size),
+        _ => null,
+      },
+      note: note.isEmpty ? null : note,
+      noteIsError: failed,
+      onTap: previews
+          ? () => unawaited(onPreviewArtifact(descriptor))
+          : fetches
+          ? download
           : null,
-      child: Padding(
-        key: ValueKey('session-detail-artifact-summary-item-$sourceId'),
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (name.isNotEmpty)
-              SelectionArea(
-                child: Text(
-                  name,
-                  style: theme.textTheme.bodyMedium,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+      actions: [
+        if (failed)
+          MenuAction(
+            key: const Key('session-detail-artifact-action-details'),
+            glyph: StrokeGlyph.info,
+            label: l10n.technicalDetails,
+            onSelected: () => unawaited(
+              showContextualDetails(
+                context,
+                label: name,
+                detail: actionState.detail ?? actionState.message,
               ),
-            if (path.isNotEmpty)
-              SelectableText(
-                path,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            if (exportAttachmentMetadata.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              SelectionArea(
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    for (
-                      var metadataIndex = 0;
-                      metadataIndex < exportAttachmentMetadata.length;
-                      metadataIndex++
-                    )
-                      _ArtifactMetadataChip(
-                        key: ValueKey(
-                          [
-                            'session-detail-artifact-metadata-$sourceId-',
-                            _artifactMetadataKey(
-                              exportAttachmentMetadata[metadataIndex],
-                            ),
-                          ].join(),
-                        ),
-                        label: exportAttachmentMetadata[metadataIndex],
-                      ),
-                  ],
-                ),
-              ),
-            ],
-            if (size != null)
-              SelectableText(
-                l10n.sessionArtifactSize(formatFileSize(l10n, size)),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            const SizedBox(height: 8),
-            if (localPathLabel != null && localTransfer != null) ...[
-              TransferLocalFileActions(
-                label: localPathLabel,
-                actions: [
-                  IconButton(
-                    key: ValueKey(
-                      'session-detail-artifact-local-copy-$sourceId',
-                    ),
-                    tooltip: l10n.copyLocalPath,
-                    icon: const Icon(Icons.content_copy, size: 18),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 48,
-                      minHeight: 48,
-                    ),
-                    onPressed: () => _copyTransferLocalPath(context, localPath),
-                  ),
-                  IconButton(
-                    key: ValueKey(
-                      'session-detail-artifact-local-open-$sourceId',
-                    ),
-                    tooltip: l10n.openFile,
-                    icon: const Icon(Icons.open_in_new, size: 18),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 48,
-                      minHeight: 48,
-                    ),
-                    onPressed: () => _openTransferLocalPath(
-                      context,
-                      localTransferFileOpener,
-                      localPath!,
-                    ),
-                  ),
-                  IconButton(
-                    key: ValueKey(
-                      'session-detail-artifact-local-reveal-$sourceId',
-                    ),
-                    tooltip: l10n.revealInFolder,
-                    icon: const Icon(Icons.folder_open_outlined, size: 18),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 48,
-                      minHeight: 48,
-                    ),
-                    onPressed: () => _revealTransferLocalPath(
-                      context,
-                      localTransferFileOpener,
-                      localPath!,
-                    ),
-                  ),
-                  IconButton(
-                    key: ValueKey(
-                      'session-detail-artifact-local-preview-$sourceId',
-                    ),
-                    tooltip: l10n.previewText,
-                    icon: const Icon(Icons.text_snippet_outlined, size: 18),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 48,
-                      minHeight: 48,
-                    ),
-                    onPressed: () => _previewTransferLocalText(
-                      context,
-                      localTransferFileOpener,
-                      localPath!,
-                      localTransfer,
-                    ),
-                  ),
-                ],
-              ),
-              CachedTransferActions(
-                transfer: localTransfer,
-                keyPrefix: 'session-detail-artifact-local',
-                actionId: sourceId,
-              ),
-              const SizedBox(height: 8),
-            ],
-            if (descriptor.isRemoved)
-              Text(
-                l10n.fileRemovedFromServer,
-                style: theme.textTheme.bodySmall,
-              ),
-            if (hasDownloadOrFetch || hasPreview)
-              Wrap(
-                spacing: 8,
-                children: [
-                  if (hasDownloadOrFetch)
-                    OutlinedButton(
-                      key: ValueKey(
-                        'session-detail-artifact-action-download-$sourceId',
-                      ),
-                      onPressed: canDownload
-                          ? () => onDownloadArtifact(descriptor)
-                          : null,
-                      child: Text(
-                        descriptor.isInlineDataUrl
-                            ? l10n.fetchDataUrl
-                            : l10n.download,
-                      ),
-                    ),
-                  if (hasPreview)
-                    OutlinedButton(
-                      key: ValueKey(
-                        'session-detail-artifact-action-preview-$sourceId',
-                      ),
-                      onPressed: canPreview
-                          ? () => onPreviewArtifact(descriptor)
-                          : null,
-                      child: Text(l10n.preview),
-                    ),
-                ],
-              )
-            else if (!descriptor.isRemoved)
-              SelectableText(
-                l10n.sessionArtifactNoActions,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            if (shouldShowActionHint) ...[
-              const SizedBox(height: 8),
-              SelectableText(
-                actionHint,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: actionState.phase == SessionArtifactActionPhase.error
-                      ? theme.colorScheme.error
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
+            ),
+          ),
+        if (descriptor.isDownloadable)
+          MenuAction(
+            key: const Key('session-detail-artifact-action-download'),
+            glyph: StrokeGlyph.download,
+            label: descriptor.isInlineDataUrl
+                ? l10n.fetchDataUrl
+                : l10n.download,
+            onSelected: fetches ? download : null,
+          ),
+        // The same as for the transfer itself, further down.
+        if (transfer != null && localPath != null) ...[
+          MenuAction(
+            key: const Key('session-detail-artifact-local-open'),
+            glyph: StrokeGlyph.open,
+            label: l10n.openFile,
+            onSelected: () =>
+                unawaited(_openTransferLocalPath(context, opener, localPath)),
+          ),
+          MenuAction(
+            key: const Key('session-detail-artifact-local-preview'),
+            glyph: StrokeGlyph.show,
+            label: l10n.previewText,
+            onSelected: () => unawaited(
+              _previewTransferLocalText(context, opener, localPath, transfer),
+            ),
+          ),
+          MenuAction(
+            key: const Key('session-detail-artifact-local-reveal'),
+            glyph: StrokeGlyph.folder,
+            label: l10n.revealInFolder,
+            onSelected: () => unawaited(
+              _revealTransferLocalPath(context, opener, localPath),
+            ),
+          ),
+          MenuAction(
+            key: const Key('session-detail-artifact-local-copy'),
+            glyph: StrokeGlyph.copy,
+            label: l10n.copyLocalPath,
+            onSelected: () =>
+                unawaited(_copyTransferLocalPath(context, localPath)),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -974,15 +790,6 @@ String _formatArtifactExpiration(int expiresAt) {
   } on Object catch (_) {
     return expiresAt.toString();
   }
-}
-
-String _artifactMetadataKey(String label) {
-  final sanitized = label
-      .trim()
-      .toLowerCase()
-      .replaceAll(RegExp('[^a-z0-9]+'), '-')
-      .replaceAll(RegExp(r'^-+|-+$'), '');
-  return sanitized.isEmpty ? 'metadata' : sanitized;
 }
 
 SessionArtifactActionState _stateForDescriptor(

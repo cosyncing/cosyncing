@@ -15,6 +15,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers_builtin.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_source_body.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_table_renderer.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/file_viewer_bar.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_storage.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
 import 'package:cosyncing_client/src/formatting/file_size.dart';
@@ -537,6 +538,13 @@ class _FileViewerPaneState extends State<FileViewerPane> {
         content is FileViewerSource && content.preview.media == null
         ? _resolve(context, tokens, content.preview)
         : null;
+    final bar = FileViewerBarScope.of(context);
+    if (bar != null) {
+      final parts = _barParts(tokens, l10n, content, descriptor);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) bar.value = parts;
+      });
+    }
     return Column(
       key: const Key('file-viewer-pane'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -547,16 +555,17 @@ class _FileViewerPaneState extends State<FileViewerPane> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              LayoutBuilder(
-                builder: (context, constraints) => _header(
-                  context,
-                  tokens,
-                  l10n,
-                  content,
-                  descriptor,
-                  constraints.maxWidth,
+              if (bar == null)
+                LayoutBuilder(
+                  builder: (context, constraints) => _header(
+                    context,
+                    tokens,
+                    l10n,
+                    content,
+                    descriptor,
+                    constraints.maxWidth,
+                  ),
                 ),
-              ),
               if (_find case final find? when descriptor != null)
                 _FindLine(
                   controller: find,
@@ -790,48 +799,132 @@ class _FileViewerPaneState extends State<FileViewerPane> {
     });
   }
 
-  /// Copy, Download and Open with: inline, or one menu when [fold] is set and
-  /// at least two of them apply.
-  List<Widget> _fileActions(
-    BuildContext context,
+  /// What this view puts into the one bar it shares with the session.
+  FileViewerBarParts _barParts(
     AppTokens tokens,
     AppLocalizations l10n,
-    FileViewerContent content, {
-    required bool fold,
-  }) {
+    FileViewerContent content,
+    FileRendererDescriptor? descriptor,
+  ) {
     final preview = content is FileViewerSource ? content.preview : null;
-    final copy = preview != null && preview.media == null;
-    // The host decides which states can download (a delivered file too
-    // large to preview still downloads); a read in flight or a file that has
-    // gone never offers it.
-    final download =
-        widget.onDownload != null &&
-        content is! FileViewerReading &&
-        content is! FileViewerGone;
-    final openWith = widget.onOpenWith != null;
-    final actions = [
-      if (copy)
+    final facts = [
+      if (preview != null && descriptor != null)
+        _rendererLabel(l10n, descriptor, preview.path),
+      if (preview != null && preview.size > 0)
+        formatFileSize(l10n, preview.size),
+      l10n.fileViewerReadOnly,
+    ].join(' · ');
+    // The bar builds later than this view, so nothing is looked up there.
+    final extent = WindowSizeClass.of(context) == WindowSizeClass.compact
+        ? const Size(38, 36)
+        : const Size.square(32);
+    final buttonStyle = IconButton.styleFrom(
+      padding: EdgeInsets.zero,
+      minimumSize: extent,
+      fixedSize: extent,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+    return FileViewerBarParts(
+      owner: this,
+      faces: descriptor != null && descriptor.modes.length > 1
+          ? FileFaceSwitch(
+              mode: _mode,
+              onChanged: _showMode,
+              sourceLabel: l10n.fileViewerModeSource,
+              renderedLabel: l10n.fileViewerModeRendered,
+              table: descriptor.id == tableFileRendererId,
+            )
+          : null,
+      find: descriptor == null
+          ? null
+          : IconButton(
+              key: const Key('file-viewer-find'),
+              tooltip: l10n.fileFind,
+              isSelected: _find != null,
+              onPressed: _toggleFind,
+              style: buttonStyle,
+              icon: StrokeIcon(
+                StrokeGlyph.search,
+                color: _find != null ? tokens.accent : tokens.textSecondary,
+              ),
+            ),
+      menu: ({required withFind}) => ActionMenuButton(
+        key: const Key('file-viewer-more'),
+        tooltip: l10n.fileViewerMoreActions,
+        style: buttonStyle,
+        icon: StrokeIcon(StrokeGlyph.more, color: tokens.textSecondary),
+        heading: MenuHeading(
+          title: content.displayName,
+          detail: content.path == content.displayName
+              ? facts
+              : '$facts\n${content.path}',
+          detailKey: const Key('file-viewer-facts'),
+          detailInPopup: true,
+          leading: const StrokeIcon(StrokeGlyph.file),
+        ),
+        actions: () => [
+          if (withFind && descriptor != null)
+            MenuAction(
+              key: const Key('file-viewer-menu-find'),
+              glyph: StrokeGlyph.search,
+              label: l10n.fileFind,
+              onSelected: _toggleFind,
+            ),
+          if (descriptor != null && _wraps(descriptor))
+            MenuAction(
+              key: const Key('file-viewer-menu-wrap'),
+              glyph: StrokeGlyph.wrap,
+              label: l10n.fileViewerWrap,
+              on: _wrap,
+              onSelected: () => setState(() => _wrap = !_wrap),
+            ),
+          ..._menuActions(_actions(l10n, content)),
+          if (widget.onClose case final close?)
+            MenuAction(
+              key: const Key('file-viewer-menu-close'),
+              glyph: StrokeGlyph.close,
+              label: l10n.close,
+              onSelected: close,
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Copy, Download and Open with, as far as they apply.
+  List<_FileAction> _actions(AppLocalizations l10n, FileViewerContent content) {
+    final preview = content is FileViewerSource ? content.preview : null;
+    return [
+      if (preview != null && preview.media == null)
         (
           key: 'copy',
           icon: Icons.content_copy,
-          label: l10n.transcriptCodeCopy,
+          glyph: StrokeGlyph.copy,
+          label: l10n.copyText,
           busy: false,
           run: () => unawaited(_copy(context, preview.text)),
         ),
-      if (download)
+      // The host decides which states can download (a delivered file too
+      // large to preview still downloads); a read in flight or a file that has
+      // gone never offers it.
+      if (widget.onDownload != null &&
+          content is! FileViewerReading &&
+          content is! FileViewerGone)
         (
           key: 'download',
           icon: Icons.download_outlined,
+          glyph: StrokeGlyph.download,
           label: _downloading ? l10n.sessionArtifactDownloading : l10n.download,
           busy: _downloading,
           run: () {
             if (!_downloading) unawaited(_download());
           },
         ),
-      if (openWith)
+      if (widget.onOpenWith != null)
         (
           key: 'open-with',
           icon: Icons.open_in_new,
+          glyph: StrokeGlyph.open,
           label: _opening ? l10n.fileMediaLoading : l10n.fileOpenWith,
           busy: _opening,
           run: () {
@@ -839,6 +932,28 @@ class _FileViewerPaneState extends State<FileViewerPane> {
           },
         ),
     ];
+  }
+
+  List<MenuAction> _menuActions(List<_FileAction> actions) => [
+    for (final action in actions)
+      MenuAction(
+        key: Key('file-viewer-menu-${action.key}'),
+        glyph: action.glyph,
+        label: action.label,
+        onSelected: action.busy ? null : action.run,
+      ),
+  ];
+
+  /// The actions of a file: inline, or one menu when [fold] is set and at
+  /// least two of them apply.
+  List<Widget> _fileActions(
+    BuildContext context,
+    AppTokens tokens,
+    AppLocalizations l10n,
+    FileViewerContent content, {
+    required bool fold,
+  }) {
+    final actions = _actions(l10n, content);
     if (!fold || actions.length < 2) {
       return [
         for (final action in actions)
@@ -874,19 +989,7 @@ class _FileViewerPaneState extends State<FileViewerPane> {
           detail: content.path,
           leading: const StrokeIcon(StrokeGlyph.file),
         ),
-        actions: () => [
-          for (final action in actions)
-            MenuAction(
-              key: Key('file-viewer-menu-${action.key}'),
-              glyph: switch (action.key) {
-                'copy' => StrokeGlyph.copy,
-                'download' => StrokeGlyph.download,
-                _ => StrokeGlyph.open,
-              },
-              label: action.label,
-              onSelected: action.busy ? null : action.run,
-            ),
-        ],
+        actions: () => _menuActions(actions),
       ),
     ];
   }
@@ -1295,6 +1398,15 @@ class _FileViewerPaneState extends State<FileViewerPane> {
 }
 
 /// The line to search a file with, under the header.
+typedef _FileAction = ({
+  String key,
+  IconData icon,
+  StrokeGlyph glyph,
+  String label,
+  bool busy,
+  VoidCallback run,
+});
+
 class _FindLine extends StatelessWidget {
   const _FindLine({
     required this.controller,

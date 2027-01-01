@@ -105,22 +105,6 @@ class _EventIcon extends StatelessWidget {
   }
 }
 
-class _ArtifactMetadataChip extends StatelessWidget {
-  const _ArtifactMetadataChip({required this.label, super.key});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final viewportWidth = MediaQuery.sizeOf(context).width;
-    final maxChipWidth = viewportWidth <= 96
-        ? viewportWidth
-        : viewportWidth - 64;
-
-    return MetadataChip(label: label, maxWidth: maxChipWidth);
-  }
-}
-
 class _ErrorBanner extends StatelessWidget {
   const _ErrorBanner({required this.failure});
 
