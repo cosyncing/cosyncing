@@ -126,6 +126,81 @@ enum StrokeGlyph {
 
   /// Two sessions beside each other.
   split,
+
+  /// Two sessions, one above the other.
+  splitBelow,
+
+  /// Move to the other side.
+  swap,
+
+  /// One session only.
+  single,
+
+  /// Change a name or a text.
+  edit,
+
+  /// Keep on top.
+  pin,
+
+  /// Kept on top.
+  pinned,
+
+  /// One file.
+  file,
+
+  /// Take out of sight.
+  hide,
+
+  /// Bring back into sight.
+  show,
+
+  /// Details.
+  info,
+
+  /// The steps of an answer.
+  steps,
+
+  /// How something is doing.
+  status,
+
+  /// Copy.
+  copy,
+
+  /// Go on from here in a copy.
+  fork,
+
+  /// Read aloud.
+  speak,
+
+  /// Keep a copy on this device.
+  download,
+
+  /// Open somewhere else.
+  open,
+
+  /// Remove for good.
+  remove,
+
+  /// The present choice, or done.
+  check,
+
+  /// Back.
+  back,
+
+  /// Keep to this one.
+  lock,
+
+  /// Switch on or off.
+  power,
+
+  /// Commands that start with a slash.
+  slash,
+
+  /// An agent.
+  agent,
+
+  /// Mark as read.
+  unread,
 }
 
 /// Paints a [StrokeGlyph] at [size] logical pixels.
@@ -185,7 +260,8 @@ class StrokeIcon extends StatelessWidget {
 }
 
 /// Glyph outlines on a 24-unit grid. `R` is a rounded rect (x y w h radius),
-/// `C` a circle (cx cy r); anything else is SVG path data.
+/// `C` a circle (cx cy r), `F` a filled path that starts there; anything else
+/// is SVG path data.
 const Map<StrokeGlyph, List<String>> _outlines = {
   StrokeGlyph.refresh: ['M20 7v5h-5', 'M19 12a7 7 0 1 0-2 5', 'M20 7l-2-2'],
   StrokeGlyph.panel: ['R3 4 18 16 3', 'M9 4v16'],
@@ -283,6 +359,47 @@ const Map<StrokeGlyph, List<String>> _outlines = {
     'M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5M16 2v4M8 2v4M3 10h5M17.5 17.5 16 16.3V14',
   ],
   StrokeGlyph.split: ['R3 4 18 16 3', 'M12 4v16'],
+  StrokeGlyph.splitBelow: ['R3 4 18 16 3', 'M3 12h18'],
+  StrokeGlyph.swap: ['M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4'],
+  StrokeGlyph.single: ['R3 4 18 16 3'],
+  StrokeGlyph.edit: ['M4 20h4L19 9l-4-4L4 16zM13 7l4 4'],
+  StrokeGlyph.pin: ['M12 16v5M9 4h6l-.8 6.5 2.8 2.5v2.5H7V13l2.8-2.5z'],
+  StrokeGlyph.pinned: [
+    'M12 16v5M9 4h6l-.8 6.5 2.8 2.5v2.5H7V13l2.8-2.5z',
+    'F9 4h6l-.8 6.5 2.8 2.5v2.5H7V13l2.8-2.5z',
+  ],
+  StrokeGlyph.file: ['M6 3h8l4.5 4.5V21H6zM14 3v4.5h4.5'],
+  StrokeGlyph.hide: [
+    'M2.5 12q3.5-6 9.5-6 6 0 9.5 6-3.5 6-9.5 6-6 0-9.5-6z',
+    'M4 4l16 16',
+  ],
+  StrokeGlyph.show: [
+    'M2.5 12q3.5-6 9.5-6 6 0 9.5 6-3.5 6-9.5 6-6 0-9.5-6z',
+    'C12 12 2.5',
+  ],
+  StrokeGlyph.info: ['C12 12 9', 'M12 11v5M12 8h.01'],
+  StrokeGlyph.steps: ['M5 6h14M5 12h9M5 18h6'],
+  StrokeGlyph.status: ['M3 12h4l3-7 4 14 3-7h4'],
+  StrokeGlyph.copy: ['R9 9 11 11 2', 'M5 15V5a1 1 0 0 1 1-1h9'],
+  StrokeGlyph.fork: [
+    'C6 5 2.5',
+    'C18 5 2.5',
+    'C12 19 2.5',
+    'M6 7.5v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2M12 11.5v5',
+  ],
+  StrokeGlyph.speak: [
+    'M4 9.5v5h3.5l4.5 4v-13l-4.5 4zM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11',
+  ],
+  StrokeGlyph.download: ['M12 4v11M7.5 10.5l4.5 4.5 4.5-4.5M5 20h14'],
+  StrokeGlyph.open: ['M8 16l9-9M9.5 7H17v7.5'],
+  StrokeGlyph.remove: ['M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13'],
+  StrokeGlyph.check: ['M5 12.5l4.5 4.5L19 7.5'],
+  StrokeGlyph.back: ['M19 12H5m6 6-6-6 6-6'],
+  StrokeGlyph.lock: ['R5 11 14 9 2', 'M8 11V8a4 4 0 0 1 8 0v3'],
+  StrokeGlyph.power: ['M12 4v8M7 7a7 7 0 1 0 10 0'],
+  StrokeGlyph.slash: ['R3 4 18 16 3', 'M14 8l-4 8'],
+  StrokeGlyph.agent: ['R4 8 16 11 3', 'M12 8V4.5M9 13v1.5M15 13v1.5'],
+  StrokeGlyph.unread: ['M3 12.5l4 4 8-9M12 15.5l1 1 8-9'],
 };
 
 /// Parsed once per glyph; the outlines are constant.
@@ -294,9 +411,17 @@ List<_Shape> _shapesFor(StrokeGlyph glyph) => _shapes.putIfAbsent(
 );
 
 class _Shape {
-  const _Shape.path(Path this.path) : rrect = null, circle = null;
-  const _Shape.rrect(RRect this.rrect) : path = null, circle = null;
-  const _Shape.circle((Offset, double) this.circle) : path = null, rrect = null;
+  const _Shape.path(Path this.path, {this.filled = false})
+    : rrect = null,
+      circle = null;
+  const _Shape.rrect(RRect this.rrect)
+    : path = null,
+      circle = null,
+      filled = false;
+  const _Shape.circle((Offset, double) this.circle)
+    : path = null,
+      rrect = null,
+      filled = false;
 
   factory _Shape.parse(String spec) {
     List<double> numbers() =>
@@ -313,6 +438,11 @@ class _Shape {
       case 'C':
         final v = numbers();
         return _Shape.circle((Offset(v[0], v[1]), v[2]));
+      case 'F':
+        return _Shape.path(
+          parseStrokePath('M${spec.substring(1)}'),
+          filled: true,
+        );
       default:
         return _Shape.path(parseStrokePath(spec));
     }
@@ -322,8 +452,16 @@ class _Shape {
   final RRect? rrect;
   final (Offset, double)? circle;
 
+  /// Whether the path is filled instead of outlined.
+  final bool filled;
+
   void paint(Canvas canvas, Paint paint) {
-    if (path case final path?) canvas.drawPath(path, paint);
+    if (path case final path?) {
+      canvas.drawPath(
+        path,
+        filled ? (Paint()..color = paint.color) : paint,
+      );
+    }
     if (rrect case final rrect?) canvas.drawRRect(rrect, paint);
     if (circle case (final center, final radius)) {
       canvas.drawCircle(center, radius, paint);

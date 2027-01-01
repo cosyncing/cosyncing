@@ -107,24 +107,27 @@ class _SessionPlacesState extends ConsumerState<_SessionPlaces> {
             ),
           Positioned.fill(
             key: const ValueKey('pages'),
-            child: RetainedSessionPages(
-              source: widget.source,
-              open: widget.open,
-              visibleKeys: {
-                for (final second in _shown)
-                  if (_sessionOf(second: second) case final session?)
-                    session.key,
-              },
-              place: (key) {
-                final second = _split?.second.contains(key) ?? false;
-                return (
-                  rect: sheetOf(second: second),
-                  trailing: trailing(second: second),
-                );
-              },
-              onUse: (key) =>
-                  _use(second: _split?.second.contains(key) ?? false),
-              builder: widget.buildDetail,
+            child: SessionPlaceMenu(
+              actionsFor: _placeMenu,
+              child: RetainedSessionPages(
+                source: widget.source,
+                open: widget.open,
+                visibleKeys: {
+                  for (final second in _shown)
+                    if (_sessionOf(second: second) case final session?)
+                      session.key,
+                },
+                place: (key) {
+                  final second = _split?.second.contains(key) ?? false;
+                  return (
+                    rect: sheetOf(second: second),
+                    trailing: trailing(second: second),
+                  );
+                },
+                onUse: (key) =>
+                    _use(second: _split?.second.contains(key) ?? false),
+                builder: widget.buildDetail,
+              ),
             ),
           ),
           for (final second in _shown)
@@ -212,40 +215,79 @@ class _SessionPlacesState extends ConsumerState<_SessionPlaces> {
     final at = tabs.indexWhere((tab) => tab.key == widget.active?.key);
     final next = tabs[(at + 1) % tabs.length];
     return (
-      label: _openBeside,
+      label:
+          ref.read(workspaceSplitRoomProvider).way == WorkspaceSplitWay.beside
+          ? l10n.workspaceOpenAnotherBeside
+          : l10n.workspaceOpenAnotherBelow,
       onPressed: () => _tabs.openBeside(next),
       always: false,
     );
   }
 
-  String get _openBeside => openBesideLabel(
-    AppLocalizations.of(context),
-    ref.read(workspaceSplitRoomProvider).way,
-  );
-
-  List<SessionMenuEntry> _tabMenu(SessionRef tab) {
+  List<MenuAction> _tabMenu(SessionRef tab) {
     final l10n = AppLocalizations.of(context);
     return [
       if (_split == null) ...[
         if (widget.room != null)
-          (
-            key: const Key('session-menu-beside'),
-            label: _openBeside,
-            act: () => _tabs.openBeside(tab),
+          openBesideAction(
+            l10n,
+            ref.read(workspaceSplitRoomProvider).way,
+            () => _tabs.openBeside(tab),
           ),
-      ] else ...[
-        (
-          key: const Key('session-menu-across'),
-          label: l10n.workspaceMoveAcross,
-          act: () => _tabs.moveAcross(tab.key),
-        ),
-        (
-          key: const Key('session-menu-one-side'),
-          label: l10n.workspaceOneSide,
-          act: _tabs.oneSide,
-        ),
-      ],
+      ] else
+        ..._splitMenu(l10n, tab.key),
+      // A strip as narrow as a phone leaves its room to the tabs.
+      if (WindowSizeClass.of(context) == WindowSizeClass.compact)
+        _closeAll(l10n, tab.key),
     ];
+  }
+
+  List<MenuAction> _splitMenu(AppLocalizations l10n, String key) => [
+    MenuAction(
+      key: const Key('session-menu-across'),
+      glyph: StrokeGlyph.swap,
+      label: l10n.workspaceMoveAcross,
+      onSelected: () => _tabs.moveAcross(key),
+    ),
+    MenuAction(
+      key: const Key('session-menu-one-side'),
+      glyph: StrokeGlyph.single,
+      label: l10n.workspaceOneSide,
+      onSelected: _tabs.oneSide,
+    ),
+  ];
+
+  MenuAction _closeAll(AppLocalizations l10n, String key) => MenuAction(
+    key: const Key('workspace-close-all-tabs'),
+    glyph: StrokeGlyph.closeAll,
+    label: l10n.workspaceCloseAllTabs,
+    onSelected: () => unawaited(
+      widget.onCloseAll(
+        widget.open.side(second: _split?.second.contains(key) ?? false),
+      ),
+    ),
+  );
+
+  /// What the menu of an open session offers for its place.
+  SessionPlaceActions _placeMenu(String key) {
+    final l10n = AppLocalizations.of(context);
+    final split = _split == null ? _splitButton(second: false) : null;
+    return (
+      beside: [
+        if (_split != null)
+          ..._splitMenu(l10n, key)
+        else if (split != null)
+          MenuAction(
+            key: const Key('workspace-split-button'),
+            glyph: widget.room == WorkspaceSplitWay.beside
+                ? StrokeGlyph.split
+                : StrokeGlyph.splitBelow,
+            label: split.label,
+            onSelected: split.onPressed,
+          ),
+      ],
+      closeAll: _closeAll(l10n, key),
+    );
   }
 
   /// The line between two places, over the gap and a little of both.

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:broker_contract/broker_contract.dart';
@@ -5,6 +6,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
+import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
@@ -29,18 +31,11 @@ class OverviewQuota extends ConsumerStatefulWidget {
 }
 
 class _OverviewQuotaState extends ConsumerState<OverviewQuota> {
-  List<String> _draft = [];
-  bool _saving = false;
-  String? _editingSource;
   final MenuController _menu = MenuController();
-  bool _saveFailed = false;
 
   @override
   Widget build(BuildContext context) {
     if (!TickerMode.valuesOf(context).enabled) return const SizedBox.shrink();
-    ref.listen(activeBrokerProfileProvider, (previous, next) {
-      if (_editingSource != RosterSource.of(next)?.storageKey) _menu.close();
-    });
     final t = context.tokens;
     final l10n = AppLocalizations.of(context);
     final compact = MediaQuery.sizeOf(context).width < 420;
@@ -136,6 +131,13 @@ class _OverviewQuotaState extends ConsumerState<OverviewQuota> {
               .entries)
         if (quotaProviderHasPresentation(entry.value)) entry.key,
     }.toList();
+    Widget chooser(VoidCallback close) => _QuotaChooser(
+      source: source?.storageKey,
+      name: widget.all ? active?.displayName : null,
+      available: available,
+      selected: selected,
+      onClose: close,
+    );
     return Column(
       key: const Key('workspace-overview-quota'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -156,11 +158,6 @@ class _OverviewQuotaState extends ConsumerState<OverviewQuota> {
               children: [
                 MenuAnchor(
                   controller: _menu,
-                  onOpen: () => setState(() {
-                    _editingSource = source?.storageKey;
-                    _draft = [...selected];
-                    _saveFailed = false;
-                  }),
                   style: MenuStyle(
                     backgroundColor: WidgetStatePropertyAll(t.surface),
                     side: const WidgetStatePropertyAll(BorderSide.none),
@@ -172,9 +169,23 @@ class _OverviewQuotaState extends ConsumerState<OverviewQuota> {
                   ),
                   builder: (context, controller, child) {
                     final enabled = source != null && !preferences.isLoading;
-                    void toggle() => controller.isOpen
-                        ? controller.close()
-                        : controller.open();
+                    void toggle() {
+                      if (WindowSizeClass.of(context) ==
+                          WindowSizeClass.compact) {
+                        unawaited(
+                          showAppSheet<void>(
+                            context,
+                            builder: (sheet) =>
+                                chooser(() => Navigator.pop(sheet)),
+                          ),
+                        );
+                      } else if (controller.isOpen) {
+                        controller.close();
+                      } else {
+                        controller.open();
+                      }
+                    }
+
                     if (compact) {
                       return IconButton(
                         key: const Key('overview-quota-choose'),
@@ -190,118 +201,16 @@ class _OverviewQuotaState extends ConsumerState<OverviewQuota> {
                     );
                   },
                   menuChildren: [
-                    Builder(
-                      builder: (context) => SizedBox(
-                        width: math.min(
-                          320,
-                          MediaQuery.sizeOf(context).width - 32,
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxHeight: math.min(
-                                  360,
-                                  MediaQuery.sizeOf(context).height * .5,
-                                ),
-                              ),
-                              child: SingleChildScrollView(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (widget.all && active != null)
-                                      Padding(
-                                        padding: const EdgeInsets.all(12),
-                                        child: Text(
-                                          l10n.overviewQuotaChooseFor(
-                                            active.displayName,
-                                          ),
-                                        ),
-                                      ),
-                                    if (available.isEmpty)
-                                      Padding(
-                                        padding: const EdgeInsets.all(16),
-                                        child: Text(
-                                          l10n.settingsQuotaUnavailable,
-                                        ),
-                                      ),
-                                    for (final id in available)
-                                      CheckboxListTile(
-                                        key: Key('overview-quota-provider-$id'),
-                                        title: Text(
-                                          quotaProviderDisplayName(id),
-                                        ),
-                                        value: _draft.contains(id),
-                                        onChanged: _saving
-                                            ? null
-                                            : (value) => setState(() {
-                                                if (value ?? false) {
-                                                  _draft.add(id);
-                                                } else {
-                                                  _draft.remove(id);
-                                                }
-                                              }),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            if (_saveFailed)
-                              Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Text(l10n.overviewQuotaSaveFailed),
-                              ),
-                            Align(
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: TextButton(
-                                key: const Key('overview-quota-done'),
-                                onPressed: _saving
-                                    ? null
-                                    : () async {
-                                        final operationSource = _editingSource;
-                                        bool stillEditing() =>
-                                            mounted &&
-                                            operationSource == _editingSource &&
-                                            RosterSource.of(
-                                                  ref.read(
-                                                    activeBrokerProfileProvider,
-                                                  ),
-                                                )?.storageKey ==
-                                                operationSource;
-                                        if (RosterSource.of(
-                                              ref.read(
-                                                activeBrokerProfileProvider,
-                                              ),
-                                            )?.storageKey !=
-                                            _editingSource) {
-                                          return;
-                                        }
-                                        setState(() => _saving = true);
-                                        try {
-                                          await ref
-                                              .read(
-                                                overviewQuotaPreferencesProvider
-                                                    .notifier,
-                                              )
-                                              .save(_draft);
-                                          if (stillEditing()) _menu.close();
-                                        } on Object {
-                                          if (stillEditing()) {
-                                            setState(() => _saveFailed = true);
-                                          }
-                                        } finally {
-                                          if (mounted) {
-                                            setState(() => _saving = false);
-                                          }
-                                        }
-                                      },
-                                child: Text(l10n.done),
-                              ),
-                            ),
-                          ],
-                        ),
+                    SizedBox(
+                      width: math.min(
+                        320,
+                        MediaQuery.sizeOf(context).width - 32,
                       ),
+                      height: math.min(
+                        52.0 * available.length + 72,
+                        MediaQuery.sizeOf(context).height * .5,
+                      ),
+                      child: chooser(_menu.close),
                     ),
                   ],
                 ),
@@ -329,6 +238,115 @@ class _OverviewQuotaState extends ConsumerState<OverviewQuota> {
         if (preferences.hasError)
           InlineNotice(text: l10n.overviewQuotaSaveFailed),
         ...content,
+      ],
+    );
+  }
+}
+
+/// Which providers Overview shows for the server in use.
+class _QuotaChooser extends ConsumerStatefulWidget {
+  const _QuotaChooser({
+    required this.source,
+    required this.name,
+    required this.available,
+    required this.selected,
+    required this.onClose,
+  });
+
+  /// The server the choice is saved for.
+  final String? source;
+
+  /// Its name, where several servers are on screen.
+  final String? name;
+  final List<String> available;
+  final List<String> selected;
+  final VoidCallback onClose;
+
+  @override
+  ConsumerState<_QuotaChooser> createState() => _QuotaChooserState();
+}
+
+class _QuotaChooserState extends ConsumerState<_QuotaChooser> {
+  late final List<String> _draft = [...widget.selected];
+  bool _saving = false;
+  bool _saveFailed = false;
+
+  bool get _current =>
+      mounted &&
+      RosterSource.of(ref.read(activeBrokerProfileProvider))?.storageKey ==
+          widget.source;
+
+  Future<void> _save() async {
+    if (!_current) return;
+    setState(() => _saving = true);
+    try {
+      await ref.read(overviewQuotaPreferencesProvider.notifier).save(_draft);
+      if (_current) widget.onClose();
+    } on Object {
+      if (_current) setState(() => _saveFailed = true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(activeBrokerProfileProvider, (_, next) {
+      if (RosterSource.of(next)?.storageKey != widget.source) widget.onClose();
+    });
+    final l10n = AppLocalizations.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Flexible(
+          child: SheetList(
+            children: [
+              SheetHeading(
+                MenuHeading(
+                  title: widget.name == null
+                      ? l10n.overviewQuotaChoose
+                      : l10n.overviewQuotaChooseFor(widget.name!),
+                ),
+              ),
+              if (widget.available.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(l10n.settingsQuotaUnavailable),
+                ),
+              for (final id in widget.available)
+                SheetAction(
+                  MenuAction(
+                    key: Key('overview-quota-provider-$id'),
+                    label: quotaProviderDisplayName(id),
+                    on: _draft.contains(id),
+                    onSelected: _saving ? null : () {},
+                  ),
+                  onTap: () => setState(
+                    () => _draft.contains(id)
+                        ? _draft.remove(id)
+                        : _draft.add(id),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (_saveFailed)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+            child: Text(l10n.overviewQuotaSaveFailed),
+          ),
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(end: 12),
+            child: TextButton(
+              key: const Key('overview-quota-done'),
+              onPressed: _saving ? null : () => unawaited(_save()),
+              child: Text(l10n.done),
+            ),
+          ),
+        ),
       ],
     );
   }

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_table_renderer.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
@@ -324,24 +325,26 @@ class _JsonTreeState extends State<JsonTree> {
                       ),
                     ),
                     if (widget.onCopy case final copy?)
-                      PopupMenuButton<String Function()>(
+                      ActionMenuButton(
                         key: Key('file-json-more-${_pathOf(index)}'),
                         tooltip: l10n.fileViewerMoreActions,
-                        icon: Icon(
-                          Icons.more_horiz,
+                        icon: StrokeIcon(
+                          StrokeGlyph.more,
                           size: 16,
                           color: tokens.textTertiary,
                         ),
-                        padding: EdgeInsets.zero,
-                        onSelected: (text) => copy(text()),
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: () => value,
-                            child: Text(l10n.fileValueCopy),
+                        style: IconButton.styleFrom(padding: EdgeInsets.zero),
+                        heading: MenuHeading(title: _pathOf(index)),
+                        actions: () => [
+                          MenuAction(
+                            glyph: StrokeGlyph.copy,
+                            label: l10n.fileValueCopy,
+                            onSelected: () => copy(value),
                           ),
-                          PopupMenuItem(
-                            value: () => _pathOf(index),
-                            child: Text(l10n.fileJsonCopyPath),
+                          MenuAction(
+                            glyph: StrokeGlyph.steps,
+                            label: l10n.fileJsonCopyPath,
+                            onSelected: () => copy(_pathOf(index)),
                           ),
                         ],
                       ),

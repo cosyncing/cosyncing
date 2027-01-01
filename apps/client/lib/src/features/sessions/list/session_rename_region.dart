@@ -2,11 +2,15 @@ import 'dart:async';
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_list_pane.dart'
+    show sessionToolLabel;
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_pin_actions.dart';
@@ -94,57 +98,59 @@ Future<void> renameSession(
   ).showSnackBar(SnackBar(content: Text(message)));
 }
 
-/// One more thing a session's menu offers.
-typedef SessionMenuEntry = ({Key key, String label, VoidCallback act});
+/// What a menu of a session belongs to.
+MenuHeading sessionMenuHeading(
+  BuildContext context, {
+  required String tool,
+  required String sessionId,
+  required String title,
+  String? project,
+}) {
+  final l10n = AppLocalizations.of(context);
+  return MenuHeading(
+    title:
+        knownSessionTitle([title], sessionId: sessionId) ??
+        l10n.sessionDetailTitleUntitled,
+    detail: [
+      if (project != null && project.isNotEmpty) project,
+      sessionToolLabel(l10n, tool),
+    ].join(' · '),
+    leading: SessionHarnessLogo(tool: tool, size: 18, named: false),
+  );
+}
 
-/// The menu of an open tab: [entries], then Rename. Without entries Rename
+/// The menu of an open tab: Rename, then [entries]. Without entries Rename
 /// starts at once.
 Future<void> showSessionTabMenu(
   BuildContext context, {
   required String tool,
   required String sessionId,
   required String title,
-  required List<SessionMenuEntry> entries,
-  required Offset position,
+  required List<MenuAction> entries,
+  Offset? pointer,
 }) async {
-  if (entries.isNotEmpty) {
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final act = await showMenu<VoidCallback?>(
-      context: context,
-      position: RelativeRect.fromRect(
-        position & Size.zero,
-        Offset.zero & overlay.size,
-      ),
-      items: [
-        for (final entry in entries)
-          PopupMenuItem(
-            key: entry.key,
-            value: entry.act,
-            child: Text(entry.label),
-          ),
-        PopupMenuItem(
-          key: const Key('session-menu-rename'),
-          value: () => unawaited(
-            renameSession(
-              context,
-              tool: tool,
-              sessionId: sessionId,
-              title: title,
-            ),
-          ),
-          child: Text(AppLocalizations.of(context).sessionDetailRenameTooltip),
-        ),
-      ],
-    );
-    if (context.mounted) act?.call();
-    return;
-  }
-  await renameSession(
+  void rename() => unawaited(
+    renameSession(context, tool: tool, sessionId: sessionId, title: title),
+  );
+  if (entries.isEmpty) return rename();
+  await showActionMenu(
     context,
-    tool: tool,
-    sessionId: sessionId,
-    title: title,
+    pointer: pointer,
+    heading: sessionMenuHeading(
+      context,
+      tool: tool,
+      sessionId: sessionId,
+      title: title,
+    ),
+    actions: [
+      MenuAction(
+        key: const Key('session-menu-rename'),
+        glyph: StrokeGlyph.edit,
+        label: AppLocalizations.of(context).sessionDetailRenameTooltip,
+        onSelected: rename,
+      ),
+      ...entries,
+    ],
   );
 }
 
@@ -177,7 +183,7 @@ class SessionRenameRegion extends StatelessWidget {
   final SessionInfo? session;
 
   /// What else the menu offers, asked for when it opens.
-  final List<SessionMenuEntry> Function()? entries;
+  final List<MenuAction> Function()? entries;
 
   Future<void> _rename(BuildContext context) => renameSession(
     context,
@@ -186,18 +192,17 @@ class SessionRenameRegion extends StatelessWidget {
     title: title,
   );
 
-  Future<void> _actions(BuildContext context, [Offset? position]) async {
+  Future<void> _actions(BuildContext context, [Offset? pointer]) async {
     final info = session;
     final more = entries?.call() ?? const [];
     if (info == null) {
-      final box = context.findRenderObject()! as RenderBox;
       return showSessionTabMenu(
         context,
         tool: tool,
         sessionId: sessionId,
         title: title,
         entries: more,
-        position: position ?? box.localToGlobal(Offset(0, box.size.height)),
+        pointer: pointer,
       );
     }
     final l10n = AppLocalizations.of(context);
@@ -206,67 +211,58 @@ class SessionRenameRegion extends StatelessWidget {
     final reason = rosterVisibilityDisabledReason(context, info);
     final pins = container.read(sessionPinsProvider);
     final item = RosterPin.session(tool, sessionId);
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final box = context.findRenderObject()! as RenderBox;
-    final point =
-        position ?? box.localToGlobal(Offset(box.size.width, box.size.height));
-    final selected = await showMenu<Object>(
-      context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromLTWH(point.dx, point.dy, 0, 0),
-        Offset.zero & overlay.size,
+    final hidden = info.appHidden ?? false;
+    // The roster can belong to another server by the time one is chosen.
+    VoidCallback here(VoidCallback act) => () {
+      if (RosterSource.of(container.read(activeBrokerProfileProvider)) ==
+          source) {
+        act();
+      }
+    };
+    await showActionMenu(
+      context,
+      pointer: pointer,
+      heading: sessionMenuHeading(
+        context,
+        tool: tool,
+        sessionId: sessionId,
+        title: title,
+        project:
+            info.projectName ??
+            info.cwd
+                ?.split(RegExp(r'[/\\]'))
+                .where((part) => part.isNotEmpty)
+                .lastOrNull,
       ),
-      items: [
-        for (final entry in more)
-          PopupMenuItem(
-            key: entry.key,
-            value: entry.act,
-            child: Text(entry.label),
-          ),
+      actions: [
+        ...more,
         if (pins != null)
-          PopupMenuItem(
-            value: 'pin',
-            child: Text(
-              pins.items.contains(item)
-                  ? l10n.sessionRosterUnpin
-                  : l10n.sessionRosterPin,
-            ),
+          MenuAction(
+            glyph: StrokeGlyph.pin,
+            label: pins.items.contains(item)
+                ? l10n.sessionRosterUnpin
+                : l10n.sessionRosterPin,
+            onSelected: here(() => toggleRosterPin(context, pins, item)),
           ),
-        PopupMenuItem(
-          value: 'rename',
-          child: Text(l10n.sessionDetailRenameTooltip),
+        MenuAction(
+          glyph: StrokeGlyph.edit,
+          label: l10n.sessionDetailRenameTooltip,
+          onSelected: here(() => unawaited(_rename(context))),
         ),
-        PopupMenuItem(
-          value: 'visibility',
-          enabled: reason == null,
-          child: Tooltip(
-            message: reason ?? '',
-            child: Text(
-              info.appHidden ?? false ? l10n.sessionUnhide : l10n.sessionHide,
-            ),
-          ),
+        MenuAction(
+          glyph: hidden ? StrokeGlyph.show : StrokeGlyph.hide,
+          label: hidden ? l10n.sessionUnhide : l10n.sessionHide,
+          note: reason,
+          onSelected: reason != null
+              ? null
+              : here(
+                  () => unawaited(
+                    changeSessionVisibility(context, [info], hidden: !hidden),
+                  ),
+                ),
         ),
       ],
     );
-    if (!context.mounted ||
-        RosterSource.of(container.read(activeBrokerProfileProvider)) !=
-            source) {
-      return;
-    }
-    if (selected is VoidCallback) {
-      selected();
-    } else if (selected == 'pin' && pins != null) {
-      toggleRosterPin(context, pins, item);
-    } else if (selected == 'rename') {
-      await _rename(context);
-    } else if (selected == 'visibility') {
-      await changeSessionVisibility(
-        context,
-        [info],
-        hidden: info.appHidden != true,
-      );
-    }
   }
 
   @override

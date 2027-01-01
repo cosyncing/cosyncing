@@ -1,18 +1,5 @@
 part of 'session_detail_page.dart';
 
-/// Everything the `⋮` menu can do: switch view, or flip a chat-scoped toggle.
-enum _SessionViewMenuAction {
-  chat,
-  status,
-  terminal,
-  files,
-  changes,
-  debug,
-  find,
-  information,
-  toggleToolCalls,
-}
-
 /// Row height for every entry in the ⋮ menu.
 ///
 /// 32 rather than Material's 48 (or the 40 this menu shipped with): the rows
@@ -44,6 +31,7 @@ class _SessionViewMenu extends StatelessWidget {
     required this.onSelectView,
     required this.onFind,
     required this.onInformation,
+    required this.onOpenSheet,
     required this.toolVisibility,
     required this.defaultHidden,
     required this.onToolVisibilityChanged,
@@ -64,6 +52,9 @@ class _SessionViewMenu extends StatelessWidget {
 
   /// Shows the session's name, place and use.
   final VoidCallback onInformation;
+
+  /// Opens the session's sheet, which a phone shows instead of a menu.
+  final ValueChanged<_SessionViewMenu> onOpenSheet;
   final ToolVisibility toolVisibility;
   final bool defaultHidden;
   final ValueChanged<ToolVisibility>? onToolVisibilityChanged;
@@ -83,228 +74,205 @@ class _SessionViewMenu extends StatelessWidget {
       l10n.sessionViewMenuBackgroundCommands(backgroundCommandCount),
   ];
 
+  bool get _toolsHidden =>
+      toolVisibility == ToolVisibility.hide ||
+      (toolVisibility == ToolVisibility.inherit && defaultHidden);
+
+  /// Shows or hides the steps, or null while that cannot be saved.
+  VoidCallback? get _toggleTools {
+    final change = onToolVisibilityChanged;
+    return change == null
+        ? null
+        : () =>
+              change(_toolsHidden ? ToolVisibility.show : ToolVisibility.hide);
+  }
+
+  /// The views this session has, in the order every menu shows them.
+  List<_ViewDestination> _destinations(AppLocalizations l10n) => [
+    (
+      view: _SessionDetailView.chat,
+      name: 'chat',
+      label: l10n.sessionViewChat,
+      glyph: StrokeGlyph.chat,
+      count: backgroundCommandCount,
+      dot: false,
+    ),
+    (
+      view: _SessionDetailView.status,
+      name: 'status',
+      label: l10n.sessionViewStatus,
+      glyph: StrokeGlyph.status,
+      count: statusBadgeCount,
+      dot: false,
+    ),
+    if (showTerminal)
+      (
+        view: _SessionDetailView.terminal,
+        name: 'terminal',
+        label: l10n.sessionViewTerminal,
+        glyph: StrokeGlyph.terminal,
+        count: 0,
+        dot: terminalFresh,
+      ),
+    (
+      view: _SessionDetailView.files,
+      name: 'files',
+      label: l10n.sessionViewFiles,
+      glyph: StrokeGlyph.files,
+      count: 0,
+      dot: false,
+    ),
+    (
+      view: _SessionDetailView.changes,
+      name: 'changes',
+      label: l10n.sessionViewChanges,
+      glyph: StrokeGlyph.changes,
+      count: 0,
+      dot: false,
+    ),
+    if (showDebug)
+      (
+        view: _SessionDetailView.debug,
+        name: 'debug',
+        label: l10n.sessionViewDebug,
+        glyph: StrokeGlyph.chip,
+        count: 0,
+        dot: false,
+      ),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final tokens = context.tokens;
-    final scale = MediaQuery.textScalerOf(context);
     final pending = _pendingSignals(l10n);
-    final compact = MediaQuery.sizeOf(context).width < 600;
-    final toolsHidden =
-        toolVisibility == ToolVisibility.hide ||
-        (toolVisibility == ToolVisibility.inherit && defaultHidden);
+    final compact = WindowSizeClass.of(context) == WindowSizeClass.compact;
+    final tooltip = pending.isEmpty
+        ? l10n.sessionViewMenuTooltip
+        : pending.join(' · ');
+    final icon = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        StrokeIcon(
+          StrokeGlyph.more,
+          size: MediaQuery.textScalerOf(context).scale(18),
+          color: tokens.textSecondary,
+        ),
+        if (pending.isNotEmpty)
+          Positioned(
+            right: -1,
+            top: -1,
+            child: Container(
+              key: const Key('session-detail-view-menu-dot'),
+              // 4dp rather than the spec's 6: the dot rides a small glyph in a
+              // low strip, and 6 read as a blob against it. Checked at both
+              // brightnesses — accent on surface still carries at 4.
+              width: 4,
+              height: 4,
+              decoration: BoxDecoration(
+                color: tokens.accent,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+      ],
+    );
+    if (compact) {
+      return IconButton(
+        key: const Key('session-detail-view-menu'),
+        tooltip: tooltip,
+        style: _stripIconButtonStyle(context),
+        onPressed: () => onOpenSheet(this),
+        icon: icon,
+      );
+    }
 
-    return SizedBox(
-      width: compact ? 40 : 32,
-      height: compact ? 40 : 32,
-      child: PopupMenuButton<_SessionViewMenuAction>(
+    final theme = Theme.of(context);
+    return SizedBox.square(
+      dimension: 32,
+      child: PopupMenuButton<VoidCallback>(
         key: const Key('session-detail-view-menu'),
         popUpAnimationStyle: AnimationStyle.noAnimation,
-        tooltip: pending.isEmpty
-            ? l10n.sessionViewMenuTooltip
-            : pending.join(' · '),
-        // 16px matches `_stripIconButtonStyle`, so the ⋮ and the back chevron
-        // read as one icon family rather than two weights in a 36dp row.
-        iconSize: scale.scale(16),
+        tooltip: tooltip,
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(minWidth: 184),
         // Halves the menu's own top/bottom inset (Material default is 8).
         menuPadding: const EdgeInsets.symmetric(vertical: 4),
         position: PopupMenuPosition.under,
-        icon: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            const Icon(Icons.more_vert),
-            if (pending.isNotEmpty)
-              Positioned(
-                right: -1,
-                top: -1,
-                child: Container(
-                  key: const Key('session-detail-view-menu-dot'),
-                  // 4dp rather than the spec's 6: the dot rides a 16px glyph in
-                  // a 36dp strip, and 6 read as a blob against it. Checked at
-                  // both brightnesses — accent on surface still carries at 4.
-                  width: 4,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: tokens.accent,
-                    shape: BoxShape.circle,
-                  ),
+        icon: icon,
+        onSelected: (act) => act(),
+        itemBuilder: (context) => [
+          for (final to in _destinations(l10n))
+            PopupMenuItem(
+              key: Key('session-detail-view-item-${to.name}'),
+              value: () => onSelectView(to.view),
+              height: _menuItemHeight,
+              padding: _menuItemPadding,
+              child: _SessionMenuFade(
+                child: Row(
+                  children: [
+                    SizedBox.square(
+                      dimension: 18,
+                      child: view == to.view
+                          ? Icon(Icons.check, size: 16, color: tokens.accent)
+                          : null,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        to.label,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: view == to.view ? FontWeight.w600 : null,
+                        ),
+                      ),
+                    ),
+                    if (to.count > 0 || to.dot) ...[
+                      const SizedBox(width: 12),
+                      _MenuSignalBadge(name: to.name, count: to.count),
+                    ],
+                  ],
                 ),
               ),
-          ],
-        ),
-        onSelected: (action) {
-          switch (action) {
-            case _SessionViewMenuAction.chat:
-              onSelectView(_SessionDetailView.chat);
-            case _SessionViewMenuAction.status:
-              onSelectView(_SessionDetailView.status);
-            case _SessionViewMenuAction.terminal:
-              onSelectView(_SessionDetailView.terminal);
-            case _SessionViewMenuAction.files:
-              onSelectView(_SessionDetailView.files);
-            case _SessionViewMenuAction.changes:
-              onSelectView(_SessionDetailView.changes);
-            case _SessionViewMenuAction.debug:
-              onSelectView(_SessionDetailView.debug);
-            case _SessionViewMenuAction.find:
-              onFind?.call();
-            case _SessionViewMenuAction.information:
-              onInformation();
-            case _SessionViewMenuAction.toggleToolCalls:
-              onToolVisibilityChanged?.call(
-                toolsHidden ? ToolVisibility.show : ToolVisibility.hide,
-              );
-          }
-        },
-        itemBuilder: (context) => [
-          _destination(
-            context,
-            action: _SessionViewMenuAction.chat,
-            target: _SessionDetailView.chat,
-            name: 'chat',
-            label: l10n.sessionViewChat,
-            badgeCount: backgroundCommandCount,
-          ),
-          _destination(
-            context,
-            action: _SessionViewMenuAction.status,
-            target: _SessionDetailView.status,
-            name: 'status',
-            label: l10n.sessionViewStatus,
-            badgeCount: statusBadgeCount,
-          ),
-          if (showTerminal)
-            _destination(
-              context,
-              action: _SessionViewMenuAction.terminal,
-              target: _SessionDetailView.terminal,
-              name: 'terminal',
-              label: l10n.sessionViewTerminal,
-              showDot: terminalFresh,
-            ),
-          _destination(
-            context,
-            action: _SessionViewMenuAction.files,
-            target: _SessionDetailView.files,
-            name: 'files',
-            label: l10n.sessionViewFiles,
-          ),
-          _destination(
-            context,
-            action: _SessionViewMenuAction.changes,
-            target: _SessionDetailView.changes,
-            name: 'changes',
-            label: l10n.sessionViewChanges,
-          ),
-          if (showDebug)
-            _destination(
-              context,
-              action: _SessionViewMenuAction.debug,
-              target: _SessionDetailView.debug,
-              name: 'debug',
-              label: l10n.sessionViewDebug,
             ),
           // Half the Material default (16): the rule only has to separate
           // destinations from toggles, not open a gap in the middle of a
           // six-row menu.
           const PopupMenuDivider(height: 8),
-          if (onFind != null)
+          for (final (key, glyph, label, act) in [
+            if (onFind case final onFind?)
+              ('session-find', StrokeGlyph.search, l10n.sessionFind, onFind),
+            (
+              'session-information',
+              StrokeGlyph.info,
+              l10n.conversationEnhancementDetails,
+              onInformation,
+            ),
+          ])
             PopupMenuItem(
-              key: const Key('session-find'),
-              value: _SessionViewMenuAction.find,
-              height: compact ? 40 : _menuItemHeight,
+              key: Key(key),
+              value: act,
+              height: _menuItemHeight,
               padding: _menuItemPadding,
               child: Row(
                 children: [
-                  const StrokeIcon(StrokeGlyph.search),
+                  StrokeIcon(glyph),
                   const SizedBox(width: 12),
                   Flexible(
-                    child: Text(
-                      l10n.sessionFind,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+                    child: Text(label, style: theme.textTheme.bodySmall),
                   ),
                 ],
               ),
             ),
-          PopupMenuItem(
-            key: const Key('session-information'),
-            value: _SessionViewMenuAction.information,
-            height: compact ? 40 : _menuItemHeight,
-            padding: _menuItemPadding,
-            child: Row(
-              children: [
-                const Icon(Icons.info_outline, size: 18),
-                const SizedBox(width: 12),
-                Flexible(
-                  child: Text(
-                    l10n.conversationEnhancementDetails,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              ],
-            ),
-          ),
           CheckedPopupMenuItem(
             key: const Key('session-tool-visibility-toggle'),
-            value: _SessionViewMenuAction.toggleToolCalls,
-            checked: toolsHidden,
+            value: _toggleTools,
+            checked: _toolsHidden,
             enabled: onToolVisibilityChanged != null,
-            height: compact ? 40 : _menuItemHeight,
+            height: _menuItemHeight,
             padding: _menuItemPadding,
-            child: Text(
-              l10n.toolsHide,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
+            child: Text(l10n.toolsHide, style: theme.textTheme.bodySmall),
           ),
         ],
-      ),
-    );
-  }
-
-  PopupMenuEntry<_SessionViewMenuAction> _destination(
-    BuildContext context, {
-    required _SessionViewMenuAction action,
-    required _SessionDetailView target,
-    required String name,
-    required String label,
-    int badgeCount = 0,
-    bool showDot = false,
-  }) {
-    final theme = Theme.of(context);
-    final tokens = context.tokens;
-    final active = view == target;
-    return PopupMenuItem<_SessionViewMenuAction>(
-      key: Key('session-detail-view-item-$name'),
-      value: action,
-      height: MediaQuery.sizeOf(context).width < 600 ? 40 : _menuItemHeight,
-      padding: _menuItemPadding,
-      child: _SessionMenuFade(
-        child: Row(
-          children: [
-            SizedBox.square(
-              dimension: 18,
-              child: active
-                  ? Icon(Icons.check, size: 16, color: tokens.accent)
-                  : null,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                label,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontWeight: active ? FontWeight.w600 : null,
-                ),
-              ),
-            ),
-            if (badgeCount > 0 || showDot) ...[
-              const SizedBox(width: 12),
-              _MenuSignalBadge(name: name, count: badgeCount),
-            ],
-          ],
-        ),
       ),
     );
   }
@@ -315,10 +283,17 @@ class _SessionViewMenu extends StatelessWidget {
 /// This is the tab strip's badge, relocated. Same accent pill, same "dot when
 /// there is no count" rule.
 class _MenuSignalBadge extends StatelessWidget {
-  const _MenuSignalBadge({required this.name, required this.count});
+  const _MenuSignalBadge({
+    required this.name,
+    required this.count,
+    this.onAccent = false,
+  });
 
   final String name;
   final int count;
+
+  /// Whether it lies on the accent color itself.
+  final bool onAccent;
 
   @override
   Widget build(BuildContext context) {
@@ -331,14 +306,14 @@ class _MenuSignalBadge extends StatelessWidget {
           ? const EdgeInsets.symmetric(horizontal: 4, vertical: 1)
           : EdgeInsets.zero,
       decoration: BoxDecoration(
-        color: tokens.accent,
+        color: onAccent ? tokens.accentInk : tokens.accent,
         borderRadius: BorderRadius.circular(999),
       ),
       child: count > 0
           ? Text(
               '$count',
               style: theme.textTheme.labelSmall?.copyWith(
-                color: tokens.accentInk,
+                color: onAccent ? tokens.accent : tokens.accentInk,
                 fontWeight: FontWeight.w700,
               ),
             )

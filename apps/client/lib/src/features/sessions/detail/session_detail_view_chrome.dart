@@ -325,8 +325,6 @@ Future<void> _showSessionInformation(
   required SessionDetailKey sessionKey,
   required String title,
   required String editableTitle,
-  required String contextLabel,
-  required String? machine,
   required bool canRename,
   required ValueChanged<String> onRename,
 }) => showDialog<void>(
@@ -366,11 +364,7 @@ Future<void> _showSessionInformation(
                   onRename: onRename,
                 ),
                 const SizedBox(height: 12),
-                Text(contextLabel),
-                if (machine != null) ...[
-                  const SizedBox(height: 8),
-                  Text(machine),
-                ],
+                _SessionFacts(tool: current.tool, info: info),
                 const SizedBox(height: 12),
                 _TelemetryPanel(telemetry: current.telemetry),
               ],
@@ -433,6 +427,7 @@ class _SessionTitleEditor extends StatefulWidget {
     required this.canRename,
     required this.busy,
     required this.onRename,
+    this.editing = false,
   });
 
   final String title;
@@ -443,6 +438,9 @@ class _SessionTitleEditor extends StatefulWidget {
   final bool canRename;
   final bool busy;
   final ValueChanged<String> onRename;
+
+  /// Whether to start with the field open.
+  final bool editing;
 
   @override
   State<_SessionTitleEditor> createState() => _SessionTitleEditorState();
@@ -472,6 +470,7 @@ class _SessionTitleEditorState extends State<_SessionTitleEditor>
     _controller = TextEditingController();
     _focusNode = FocusNode(debugLabel: 'session-detail-title-rename')
       ..addListener(_onFocusChanged);
+    if (widget.editing && widget.canRename) _begin();
   }
 
   @override

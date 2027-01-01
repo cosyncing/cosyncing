@@ -43,8 +43,6 @@ class AttentionPage extends ConsumerStatefulWidget {
 
 enum _PendingFilter { all, input, completion, urgent }
 
-enum _ActivityAction { read, clear, refresh }
-
 class _AttentionPageState extends ConsumerState<AttentionPage> {
   bool _clearing = false;
   bool _reading = false;
@@ -405,47 +403,43 @@ class _AttentionPageState extends ConsumerState<AttentionPage> {
                                 style: Theme.of(context).textTheme.labelMedium,
                               ),
                             ),
-                            PopupMenuButton<_ActivityAction>(
+                            ActionMenuButton(
                               key: const Key('attention-activity-actions'),
                               tooltip: l10n.inboxEnhancementActivityActions,
-                              onSelected: (action) {
-                                switch (action) {
-                                  case _ActivityAction.read:
-                                    _markRead(activity);
-                                  case _ActivityAction.clear:
-                                    _clear(
-                                      activity,
-                                      cleared:
-                                          l10n.inboxEnhancementActivityCleared,
-                                    );
-                                  case _ActivityAction.refresh:
-                                    ref.invalidate(attentionInboxProvider);
-                                }
-                              },
-                              itemBuilder: (_) => [
-                                PopupMenuItem(
-                                  value: _ActivityAction.read,
-                                  enabled:
+                              heading: MenuHeading(
+                                title: l10n.inboxEnhancementRecentActivity(
+                                  activityUnread,
+                                ),
+                              ),
+                              actions: () => [
+                                MenuAction(
+                                  glyph: StrokeGlyph.unread,
+                                  label: l10n.inboxEnhancementMarkAllRead,
+                                  onSelected:
                                       !_reading &&
-                                      activity.any((entry) => entry.isUnread),
-                                  child: Text(
-                                    l10n.inboxEnhancementMarkAllRead,
-                                  ),
+                                          activity.any((e) => e.isUnread)
+                                      ? () => _markRead(activity)
+                                      : null,
                                 ),
-                                PopupMenuItem(
+                                MenuAction(
                                   key: const Key('attention-clear-all'),
-                                  value: _ActivityAction.clear,
-                                  enabled: !_clearing && activity.isNotEmpty,
-                                  child: Text(
-                                    l10n.inboxEnhancementClearActivity,
-                                  ),
+                                  glyph: StrokeGlyph.remove,
+                                  label: l10n.inboxEnhancementClearActivity,
+                                  onSelected: !_clearing && activity.isNotEmpty
+                                      ? () => _clear(
+                                          activity,
+                                          cleared: l10n
+                                              .inboxEnhancementActivityCleared,
+                                        )
+                                      : null,
                                 ),
-                                PopupMenuItem(
-                                  value: _ActivityAction.refresh,
-                                  child: Text(l10n.attentionPageRefresh),
+                                MenuAction(
+                                  glyph: StrokeGlyph.refresh,
+                                  label: l10n.attentionPageRefresh,
+                                  onSelected: () =>
+                                      ref.invalidate(attentionInboxProvider),
                                 ),
                               ],
-                              icon: const Icon(Icons.more_horiz),
                             ),
                           ],
                         ),

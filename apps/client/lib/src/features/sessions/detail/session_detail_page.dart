@@ -56,12 +56,16 @@ import 'package:cosyncing_client/src/features/sessions/detail/token_count_format
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_tab_strip.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_freshness.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_pane.dart'
     show sessionToolLabel;
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_model_preference_store.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_pin_actions.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_pins_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_place_menu.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_visibility_action.dart';
@@ -157,6 +161,7 @@ part 'session_detail_live_cards.dart';
 part 'session_detail_message_actions.dart';
 part 'session_detail_message_search.dart';
 part 'session_detail_model_label.dart';
+part 'session_detail_sheet.dart';
 part 'session_detail_slash_palette.dart';
 part 'session_detail_transcript.dart';
 part 'session_detail_transfers_artifacts.dart';
@@ -2878,10 +2883,24 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
         // committing "Opening session" as a name would be the loading state
         // writing itself into the broker.
         editableTitle: knownTitle ?? '',
-        contextLabel: contextLabel,
-        machine: info?.machine,
         canRename: canRename,
         onRename: (value) => unawaited(_renameSession(value)),
+      ),
+    );
+    void openSheet(_SessionViewMenu menu, {bool details = false}) => unawaited(
+      _showSessionSheet(
+        context,
+        sessionKey: _key,
+        menu: menu,
+        title: visibleTitle,
+        editableTitle: knownTitle ?? '',
+        contextLabel: [
+          if (contextLabel != state.tool) contextLabel.split(' / ').first,
+          sessionToolLabel(l10n, state.tool),
+        ].join(' · '),
+        canRename: canRename,
+        onRename: (value) => unawaited(_renameSession(value)),
+        details: details,
       ),
     );
     final findInSession =
@@ -2890,6 +2909,30 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
             !_bootstrapBlocksChat(state)
         ? _openSessionSearch
         : null;
+    final viewMenu = _SessionViewMenu(
+      view: readingFile ? _SessionDetailView.files : effectiveView,
+      showTerminal: showTerminalTab,
+      showDebug: showDebugViews,
+      statusBadgeCount: statusBadgeCount,
+      terminalFresh: _terminalFresh,
+      backgroundCommandCount: backgroundCommandCount,
+      onSelectView: _selectView,
+      onFind: findInSession,
+      onInformation: showInformation,
+      onOpenSheet: openSheet,
+      toolVisibility: toolOverride == null
+          ? ToolVisibility.inherit
+          : toolOverride
+          ? ToolVisibility.hide
+          : ToolVisibility.show,
+      defaultHidden: toolPreferences?.hideByDefault ?? true,
+      onToolVisibilityChanged:
+          toolPreferenceKey == null || toolPreferences == null
+          ? null
+          : (value) => ref
+                .read(toolVisibilityControllerProvider.notifier)
+                .setOverride(toolPreferenceKey, value),
+    );
     Widget buildBody() => AppCallbackShortcuts(
       bindings: {
         if (findInSession != null)
@@ -2938,7 +2981,10 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                     title: visibleTitle,
                     status: info?.status,
                     contextLabel: contextLabel,
-                    onInformation: showInformation,
+                    onInformation: () =>
+                        WindowSizeClass.of(context) == WindowSizeClass.compact
+                        ? openSheet(viewMenu, details: true)
+                        : showInformation(),
                     onParent: parent == null
                         ? null
                         : () async {
@@ -2983,31 +3029,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                               true,
                       onBrowse: () => _selectView(_SessionDetailView.files),
                     ),
-                    menu: _SessionViewMenu(
-                      view: readingFile
-                          ? _SessionDetailView.files
-                          : effectiveView,
-                      showTerminal: showTerminalTab,
-                      showDebug: showDebugViews,
-                      statusBadgeCount: statusBadgeCount,
-                      terminalFresh: _terminalFresh,
-                      backgroundCommandCount: backgroundCommandCount,
-                      onSelectView: _selectView,
-                      onFind: findInSession,
-                      onInformation: showInformation,
-                      toolVisibility: toolOverride == null
-                          ? ToolVisibility.inherit
-                          : toolOverride
-                          ? ToolVisibility.hide
-                          : ToolVisibility.show,
-                      defaultHidden: toolPreferences?.hideByDefault ?? true,
-                      onToolVisibilityChanged:
-                          toolPreferenceKey == null || toolPreferences == null
-                          ? null
-                          : (value) => ref
-                                .read(toolVisibilityControllerProvider.notifier)
-                                .setOverride(toolPreferenceKey, value),
-                    ),
+                    menu: viewMenu,
                   ),
                 if (toolPreferences?.saveFailed ?? false)
                   TextButton(
