@@ -1183,7 +1183,7 @@ void main() {
         await app.tap(find.text(en.routesApprove));
         await app.pumpUntil(
           () => f.tester
-              .widget<PopupMenuButton<String>>(
+              .widget<ActionMenuButton>(
                 find.byKey(Key('address-menu-${profile.baseUri.host}')),
               )
               .enabled,

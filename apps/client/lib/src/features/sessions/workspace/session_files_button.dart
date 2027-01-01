@@ -241,9 +241,9 @@ class SessionFilesButton extends ConsumerWidget {
               ? null
               : TextButton(
                   key: const Key('open-files-close-all'),
-                  // Pinned files stay, so the sheet stays for them.
+                  // Undo stands below the sheet, so that one goes too.
                   onPressed: () {
-                    if (loose.length == files.length) Navigator.pop(context);
+                    Navigator.pop(context);
                     unawaited(closeWorkspacePanes(context, ref, loose));
                   },
                   child: Text(l10n.fileCloseAll),

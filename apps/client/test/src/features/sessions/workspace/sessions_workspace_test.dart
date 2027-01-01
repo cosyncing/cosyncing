@@ -352,8 +352,16 @@ void main() {
           }
           await tester.pumpAndSettle();
           expect(find.byKey(const Key('workspace-overview')), findsOneWidget);
-          if (width <= 900) {
-            await tester.tap(find.byKey(const Key('workspace-tabs-menu')));
+          // A phone keeps it in the sheet of a tab, which opens on a hold.
+          if (width < 600) {
+            final hold = await tester.startGesture(
+              tester.getCenter(
+                find.byKey(const Key('open-session-tab-claude/a')),
+              ),
+            );
+            await tester.pump(const Duration(milliseconds: 400));
+            await tester.pump(const Duration(seconds: 1));
+            await hold.up();
             await tester.pumpAndSettle();
           }
           await tester.tap(find.byKey(const Key('workspace-close-all-tabs')));

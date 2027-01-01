@@ -58,10 +58,15 @@ void main() {
         final toggle = find.byKey(
           const Key('session-tool-visibility-toggle'),
         );
-        expect(
-          app.tester.widget<CheckedPopupMenuItem<dynamic>>(toggle).checked,
-          isFalse,
-        );
+        // A tick in the menu, a switch in the phone's sheet.
+        bool hides() => viewport == FeatureViewport.phoneTall
+            ? app.tester
+                  .widget<Switch>(
+                    find.descendant(of: toggle, matching: find.byType(Switch)),
+                  )
+                  .value
+            : app.tester.widget<CheckedPopupMenuItem<dynamic>>(toggle).checked;
+        expect(hides(), isFalse);
         await app.dismissModal();
         app.router.go(displaySettingsRoute);
         await app.settle();
@@ -70,10 +75,7 @@ void main() {
         await app.settle();
         expect(find.byKey(const ValueKey('tool-c1-details')), findsNothing);
         await app.tapKey('session-detail-view-menu');
-        expect(
-          app.tester.widget<CheckedPopupMenuItem<dynamic>>(toggle).checked,
-          isTrue,
-        );
+        expect(hides(), isTrue);
         await app.tap(toggle);
         expect(
           find.byKey(const Key('session-tool-visibility-toggle')),
@@ -102,10 +104,7 @@ void main() {
         app.router.go(sessionLocation);
         await app.settle();
         await app.tapKey('session-detail-view-menu');
-        expect(
-          app.tester.widget<CheckedPopupMenuItem<dynamic>>(toggle).checked,
-          isTrue,
-        );
+        expect(hides(), isTrue);
         await app.dismissModal();
         expect(find.byKey(const ValueKey('tool-c1-details')), findsNothing);
         expect(find.text('Report ready'), findsOneWidget);
@@ -120,10 +119,7 @@ void main() {
         await app.tapKey('session-tool-visibility-toggle');
         expect(find.byKey(const ValueKey('tool-c1-details')), findsNothing);
         await app.tapKey('session-detail-view-menu');
-        expect(
-          app.tester.widget<CheckedPopupMenuItem<dynamic>>(toggle).checked,
-          isTrue,
-        );
+        expect(hides(), isTrue);
         await app.dismissModal();
       },
     );

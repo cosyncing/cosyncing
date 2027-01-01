@@ -70,11 +70,14 @@ class MenuHeading {
 
 /// Opens [builder] as a sheet from the bottom edge, with a handle to pull it
 /// down. It is as high as its content, up to most of the window.
+///
+/// It stands above everything, also above a notice that is still showing.
 Future<T?> showAppSheet<T>(
   BuildContext context, {
   required WidgetBuilder builder,
 }) => showModalBottomSheet<T>(
   context: context,
+  useRootNavigator: true,
   isScrollControlled: true,
   builder: (context) {
     final media = MediaQuery.of(context);

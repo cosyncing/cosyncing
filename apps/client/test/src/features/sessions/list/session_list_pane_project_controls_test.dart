@@ -110,10 +110,7 @@ void main() {
       expect(tester.getSize(header).height, 42);
       await tester.longPress(header);
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('project-sheet-$alphaCwd')),
-        findsOneWidget,
-      );
+      expect(find.byType(BottomSheet), findsOneWidget);
       // The path the header no longer prints is one long-press away.
       expect(
         find.byKey(const ValueKey('project-path-$alphaCwd')),

@@ -155,7 +155,7 @@ void main() {
       );
       await app.tapKey('session-detail-files');
       await app.tap(find.byTooltip('Pin file'));
-      await app.tapKey('compact-files-close');
+      await app.dismissModal();
       // Back to the folder it was opened from, then to the chat.
       await app.tapKey('session-detail-view-back');
       await app.tapKey('session-detail-view-back');
@@ -179,11 +179,11 @@ void main() {
         closeTo(sourceOffset, 2),
       );
       await app.tapKey('session-detail-files');
-      await app.tap(find.text('Files').last);
+      await app.tapKey('open-files-browse');
       await app.tapKey('session-detail-files-preview-notes.md');
       await app.tapKey('session-detail-files');
       await app.tap(find.byTooltip('Pin file'));
-      await app.tapKey('compact-files-close');
+      await app.dismissModal();
       await openFile('plan.md');
       await app.tapKey('file-viewer-close');
       await app.tap(find.text('Undo'));
@@ -316,15 +316,23 @@ void main() {
         hasLength(2),
       );
       await app.tapKey('session-detail-files');
-      final notes = find.ancestor(
-        of: find.text('notes.md').last,
-        matching: find.byType(ListTile),
+      Finder fileRow(String path) => find.ancestor(
+        of: find.text(path).last,
+        matching: find.byWidgetPredicate(
+          (widget) => switch (widget.key) {
+            ValueKey<String>(:final value) => value.startsWith('open-file-'),
+            _ => false,
+          },
+        ),
       );
       await app.tap(
-        find.descendant(of: notes, matching: find.byTooltip('Unpin file')),
+        find.descendant(
+          of: fileRow('notes.md'),
+          matching: find.byTooltip('Unpin file'),
+        ),
       );
-      await app.tapKey('compact-file-actions');
-      await app.tap(find.text('Close all unpinned files'));
+      // Pinned files stay open, and the way back is in sight at once.
+      await app.tapKey('open-files-close-all');
       expect(
         app.container
             .read(filePanesControllerProvider)
@@ -357,39 +365,23 @@ void main() {
       expect(find.byKey(const Key('file-viewer-pane')), findsNothing);
       expect(find.byKey(const Key('session-detail-files')), findsOneWidget);
 
-      // Moving one step stays within its pin group, even when the stored
-      // desktop order interleaves pinned and unpinned documents.
+      // Pinned files stand first, also after a restart.
       for (final path in ['log.md', 'todo.md']) {
         await app.tapKey('session-detail-files');
-        await app.tap(find.text('Files').last);
+        await app.tapKey('open-files-browse');
         await app.tapKey('session-detail-files-preview-$path');
       }
       await app.tapKey('session-detail-files');
-      Finder fileRow(String path) => find.ancestor(
-        of: find.text(path).last,
-        matching: find.byType(ListTile),
-      );
       List<String> visibleOrder() => app.tester
-          .widgetList<ListTile>(find.byType(ListTile))
-          .map((tile) => tile.title)
-          .whereType<Text>()
+          .widgetList<Text>(
+            find.descendant(
+              of: find.byKey(const Key('open-files-sheet')),
+              matching: find.byType(Text),
+            ),
+          )
           .map((text) => text.data ?? '')
           .where((text) => text.endsWith('.md'))
           .toList();
-      Future<void> moveFile(String path, String action) async {
-        await app.tap(
-          find.descendant(
-            of: fileRow(path),
-            matching: find.byTooltip('Manage files'),
-          ),
-        );
-        await app.tap(find.text(action));
-      }
-
-      expect(visibleOrder(), ['plan.md', 'notes.md', 'log.md', 'todo.md']);
-      await moveFile('notes.md', 'Move later');
-      expect(visibleOrder(), ['plan.md', 'log.md', 'notes.md', 'todo.md']);
-      await moveFile('notes.md', 'Move earlier');
       expect(visibleOrder(), ['plan.md', 'notes.md', 'log.md', 'todo.md']);
       await app.tap(
         find.descendant(
@@ -397,16 +389,15 @@ void main() {
           matching: find.byTooltip('Pin file'),
         ),
       );
-      await moveFile('plan.md', 'Move later');
-      expect(visibleOrder(), ['log.md', 'plan.md', 'notes.md', 'todo.md']);
-      await app.tapKey('compact-files-close');
+      expect(visibleOrder(), ['plan.md', 'log.md', 'notes.md', 'todo.md']);
+      await app.dismissModal();
       app = await f.restart();
       await app.tapKey('workspace-open-drawer');
       await app.openFromRoster('s1', cwd: '/work/studio');
       await app.tapKey('session-detail-files');
-      expect(visibleOrder(), ['log.md', 'plan.md', 'notes.md', 'todo.md']);
+      expect(visibleOrder(), ['plan.md', 'log.md', 'notes.md', 'todo.md']);
 
-      await app.tapKey('compact-files-close');
+      await app.dismissModal();
       await openFile('plan.md');
       await app.tapKey('file-viewer-close');
       await app.waitFor(find.text('Closed plan.md'));
