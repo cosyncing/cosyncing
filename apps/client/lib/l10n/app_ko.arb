@@ -760,6 +760,8 @@
   "done": "완료",
   "failed": "실패",
   "pending": "대기 중",
+  "liveStateRunningCount": "{count}개 실행 중",
+  "liveStatePausedCount": "{count}개 일시 중지",
   "backgroundAgentsCount": "에이전트 {count}개",
   "backgroundCommandsCount": "명령 {count}개",
   "liveStateFailedCount": "{count}개 실패",

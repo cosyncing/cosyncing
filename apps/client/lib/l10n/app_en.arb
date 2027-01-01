@@ -2761,6 +2761,24 @@
   "done": "Done",
   "failed": "Failed",
   "pending": "Pending",
+  "liveStateRunningCount": "{count} running",
+  "@liveStateRunningCount": {
+    "description": "Activity strip count of live items (agents, commands, plans).",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "liveStatePausedCount": "{count} paused",
+  "@liveStatePausedCount": {
+    "description": "Activity strip count of paused items.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "backgroundAgentsCount": "{count, plural, =1{1 agent} other{{count} agents}}",
   "@backgroundAgentsCount": {
     "description": "Button above the message box and heading of its list.",

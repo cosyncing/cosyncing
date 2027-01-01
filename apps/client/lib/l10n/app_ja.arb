@@ -760,6 +760,8 @@
   "done": "完了",
   "failed": "失敗",
   "pending": "待機中",
+  "liveStateRunningCount": "{count} 件実行中",
+  "liveStatePausedCount": "{count} 件一時停止",
   "backgroundAgentsCount": "エージェント {count} 件",
   "backgroundCommandsCount": "コマンド {count} 件",
   "liveStateFailedCount": "{count} 件失敗",
