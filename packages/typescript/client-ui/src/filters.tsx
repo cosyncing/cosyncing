@@ -37,13 +37,14 @@ function chosen({ status, agent, since, from, to }: Criteria) {
       from && to ? date(from) + ' – ' + date(to) : from ? t('From') + ' ' + date(from) : to && t('Until') + ' ' + date(to),
   };
 }
-type Row = { tool: string; status: string };
+type Row = { tool: string; status: string; at: number };
 const sections = [['status', 'Status', CircleDashed], ['agent', 'Agent', Bot], ['since', 'Last active', Clock]] as const;
 type Section = typeof sections[number][0];
 
 // A menu, as desktop programs have it. Every choice applies at once.
-export function FilterMenu({ rows, value, change, hidden, label }: {
-  rows: Row[]; value: Criteria; change(value: Criteria): void;
+export function FilterMenu({ rows, partial, value, change, hidden, label }: {
+  // Partial rows name the agents, but are too few to count.
+  rows: Row[]; partial?: boolean; value: Criteria; change(value: Criteria): void;
   hidden?: { value: boolean; change(value: boolean): void }; label?: string;
 }) {
   const [open, show] = useState(false);
@@ -55,10 +56,16 @@ export function FilterMenu({ rows, value, change, hidden, label }: {
   const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
   const byKeyboard = useRef(false);
   const count = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const { status, tool } of rows) for (const id of ['status:' + status, 'agent:' + tool]) counts.set(id, (counts.get(id) ?? 0) + 1);
-    return counts;
-  }, [rows]);
+    const counts = new Map<string, number>(), [start, end] = span(value);
+    const add = (id: string) => counts.set(id, (counts.get(id) ?? 0) + 1);
+    // A state counts under the chosen agents, an agent under the chosen states.
+    for (const { status, tool, at } of rows) {
+      if (at < start || at >= end) continue;
+      if (!value.agent.length || value.agent.includes(tool)) add('status:' + status);
+      if (!value.status.length || value.status.includes(status)) add('agent:' + tool);
+    }
+    return (id: string) => partial ? undefined : counts.get(id) ?? 0;
+  }, [rows, partial, value]);
   const agents = useMemo(() => [...new Set([...rows.map(row => row.tool), ...value.agent])].sort(), [rows, value.agent]);
   const names = chosen(value);
   useLens(menu, open);
@@ -135,8 +142,8 @@ export function FilterMenu({ rows, value, change, hidden, label }: {
     {open && section && <div className="tab-menu filter-menu part" role="menu" ref={part} aria-label={t(sections.find(([id]) => id === section)![1])}
       onPointerEnter={() => clearTimeout(waiting.current)}>
       {section === 'status' && states.map(([id, text]) => option(id, value.status.includes(id), t(text), several('status', id),
-        id === 'idle' ? <i className="status-mark"/> : <StatusMark status={id}/>, count.get('status:' + id) ?? 0))}
-      {section === 'agent' && agents.map(id => option(id, value.agent.includes(id), id, several('agent', id), <AgentMark tool={id}/>, count.get('agent:' + id) ?? 0))}
+        id === 'idle' ? <i className="status-mark"/> : <StatusMark status={id}/>, count('status:' + id)))}
+      {section === 'agent' && agents.map(id => option(id, value.agent.includes(id), id, several('agent', id), <AgentMark tool={id}/>, count('agent:' + id)))}
       {section === 'since' && <>{spans.map(([id, text]) => option(id, value.since === id, t(text), () => {
         change({ ...value, since: id });
         if (id !== 'range') close();

@@ -82,11 +82,27 @@ void main() {
         final studio = f.network.add('http://studio.test:7734')
           ..supportsPins = true
           ..addSession('fresh', 'Fresh work')
+          ..addSession(
+            'helper',
+            'Helper of fresh work',
+            origin: 'subagent',
+            parentThreadId: 'fresh',
+          )
           ..addSession('pinned', 'Pinned work', updatedAt: daysAgo(4))
           ..addSession('week', 'Last week', updatedAt: daysAgo(3))
           ..addSession('month', 'Last month', updatedAt: daysAgo(20));
         await f.storage.seedServer(studio);
         final app = await f.launch();
+        // The number by the server follows the filters and leaves subagents
+        // out.
+        void listed(int sessions) => expect(
+          find.descendant(
+            of: find.byKey(const Key('workspace-server-row')),
+            matching: find.text(en.workspaceServerSessionCount(sessions)),
+          ),
+          findsOneWidget,
+        );
+        listed(3);
         await app.expandProject('/work/studio');
         expect(find.text('Fresh work'), findsOneWidget);
         expect(find.text('Last week'), findsOneWidget);
@@ -109,6 +125,7 @@ void main() {
           find.byKey(const Key('session-roster-filters-active')),
           findsNothing,
         );
+        listed(1);
         await app.expandProject('/work/studio');
         expect(find.text('Fresh work'), findsOneWidget);
         expect(find.text('Last week'), findsNothing);
@@ -127,6 +144,7 @@ void main() {
         expect(find.text('Last week'), findsNothing);
         await app.tapKey('session-roster-filter-status-working');
         expect(find.text('Fresh work'), findsNothing);
+        listed(0);
         await app.tapKey('session-roster-filter-status-idle');
         expect(find.text('Fresh work'), findsOneWidget);
         await app.tapKey('session-roster-filter-status-working');
@@ -148,6 +166,7 @@ void main() {
           find.byKey(const Key('session-roster-filter-activity')),
           en.sessionRosterActivityAny,
         );
+        listed(4);
         await app.expandProject('/work/studio');
         expect(find.text('Last month'), findsOneWidget);
         expect(app.row('pinned'), findsOneWidget);

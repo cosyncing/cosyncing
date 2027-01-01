@@ -186,6 +186,9 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
   final _loading = <String, Future<_ServerRoutes>>{};
   final _proxyFailures = <String, ({DateTime until, int failures})>{};
   var _networkGeneration = 0;
+
+  /// Counts the network changes this app has seen.
+  int get networkGeneration => _networkGeneration;
   var _foreground = true;
   var _disposed = false;
   String? _selectedServer;

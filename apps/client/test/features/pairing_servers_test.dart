@@ -1309,22 +1309,21 @@ void main() {
   featureTest(
     'contextual diagnostics preserve actions, snapshot and sanitized clipboard',
     (f) async {
+      final failure = FakeBrokerResponse.error(
+        503,
+        'DETAIL_FIXTURE',
+        'Transport failed\nAuthorization: Bearer owner-secret\n'
+            'https://user:password@example.test/file?'
+            'token=signed-secret#fragment\n'
+            'https://example.test/api/media-previews/media-path-secret\n'
+            '/api/media-previews/relative-media-secret\n'
+            'http://127.0.0.1:17734/abcdefghijklmnopqrstuvwx\n'
+            '{"password":"proxy-secret","api_key":"nested-secret",'
+            '"wsAuthTicket":"ticket-secret"}',
+      );
       final studio = f.network.add('http://studio.test:7734')
-        ..respondNext(
-          'GET',
-          '/api/broker/health',
-          FakeBrokerResponse.error(
-            503,
-            'DETAIL_FIXTURE',
-            'Transport failed\nAuthorization: Bearer owner-secret\n'
-                'https://user:password@example.test/file?'
-                'token=signed-secret#fragment\n'
-                'https://example.test/api/media-previews/media-path-secret\n'
-                '/api/media-previews/relative-media-secret\n'
-                'http://127.0.0.1:17734/abcdefghijklmnopqrstuvwx\n'
-                '{"password":"proxy-secret","api_key":"nested-secret",'
-                '"wsAuthTicket":"ticket-secret"}',
-          ),
+        ..routes.add(
+          (r) async => r.path == '/api/broker/health' ? failure : null,
         );
       await f.storage.seedServer(studio, displayName: 'Studio');
       final app = await f.launch(initialLocation: brokerDevicesSettingsRoute);
@@ -1392,6 +1391,7 @@ void main() {
       await app.tapKey('contextual-details-close');
 
       // Ordinary Retry still acts once after all contextual input paths.
+      studio.routes.clear();
       await app.tapKey('broker-gate-retry');
       await app.waitFor(find.byKey(const Key('broker-gate-connected')));
       expect(f.tester.takeException(), isNull);
@@ -1937,7 +1937,7 @@ void main() {
       (f) async {
         final studio = f.network.add('http://studio.test:7734')
           ..reachable = false;
-        await f.storage.seedServer(studio, displayName: 'Studio');
+        final saved = await f.storage.seedServer(studio, displayName: 'Studio');
         final app = await f.launch(initialLocation: brokerDevicesSettingsRoute);
         final card = find.byKey(const Key('broker-gate-unreachable'));
         await app.waitFor(card);
@@ -1995,6 +1995,80 @@ void main() {
         expect(find.byKey(const Key('broker-gate-token-field')), findsNothing);
         await app.tapKey('broker-gate-retry');
         await app.waitFor(find.byKey(const Key('broker-gate-connected')));
+
+        // A phone starts before its network is ready. The card goes by itself
+        // once the server answers, without being replaced by "checking".
+        studio.reachable = false;
+        final early = await f.restart(
+          initialLocation: brokerDevicesSettingsRoute,
+        );
+        await early.waitFor(card);
+        await early.elapse(const Duration(seconds: 40));
+        expect(card, findsOneWidget);
+        studio.reachable = true;
+        await early.pumpUntil(
+          () {
+            expect(find.byKey(const Key('broker-gate-checking')), findsNothing);
+            return card.evaluate().isEmpty;
+          },
+          reason: 'the app notices that the server answers again',
+          every: const Duration(seconds: 1),
+          steps: 31,
+        );
+        expect(find.byKey(const Key('broker-gate-connected')), findsOneWidget);
+        final checks = studio.requestsTo('/api/broker/health').length;
+        await early.elapse(const Duration(seconds: 31));
+        await early.elapse(const Duration(seconds: 31));
+        expect(studio.requestsTo('/api/broker/health').length, checks);
+
+        // A network change during the check ends the check, which says
+        // nothing about the server: it is asked again, never called down.
+        final identity = await PairingCrypto.generateIdentityKeyPair();
+        RoutesDesk(identity, f.now).add(studio);
+        final proven = BrokerRouteServer(
+          profileId: saved.id,
+          incarnation: saved.incarnationId!,
+          legacyOrigin: studio.baseUri,
+          identityPublicKey: identity.publicKey,
+          principalId: 'owner',
+          addresses: [
+            BrokerAddress(
+              id: 'studio',
+              origin: studio.baseUri,
+              label: 'LAN',
+              order: 0,
+              verifiedIdentity: identity.publicKey,
+              legacyTrusted: true,
+            ),
+          ],
+        );
+        await f.storage.database.customStatement(
+          'INSERT OR REPLACE INTO broker_route_servers VALUES (?,?,?)',
+          [saved.id, saved.incarnationId, jsonEncode(proven.toJson())],
+        );
+        final asked = studio.hold('GET', '/api/connection/check');
+        final moved = await f.restart(
+          initialLocation: brokerDevicesSettingsRoute,
+        );
+        await moved.pumpUntil(
+          () => asked.arrivals > 0,
+          reason: 'the address is being checked',
+        );
+        f.network.loseInFlightPaths();
+        moved.container.read(brokerRouteCoordinatorProvider).networkChanged();
+        await moved.elapse(const Duration(seconds: 1));
+        expect(card, findsNothing);
+        asked.release();
+        await moved.pumpUntil(
+          () {
+            expect(card, findsNothing);
+            return find
+                .byKey(const Key('broker-gate-connected'))
+                .evaluate()
+                .isNotEmpty;
+          },
+          reason: 'the check starts over on the new network',
+        );
 
         // A server that takes the connection and never answers stops being
         // "checking" after a bounded wait: it is named as not answering,

@@ -192,15 +192,18 @@ final class SessionRosterFilters {
   );
 }
 
-/// How many conversations each state and each agent has.
+/// How many conversations the filters keep, and how many of them each state
+/// and each agent has.
 typedef SessionRosterCounts = ({
+  int kept,
   Map<SessionStatus, int> statuses,
   Map<String, int> tools,
 });
 
-/// Counts the conversations each state and agent choice would keep, given the
-/// rest of [filters]. A conversation counts once, with the state its row shows,
-/// whatever its subagents add.
+/// Counts the conversations [filters] keep, and those each state and agent
+/// choice would keep: a state counts under the chosen agents, an agent under
+/// the chosen states, both under everything else. A conversation counts once,
+/// with the state its row shows, whatever its subagents add.
 SessionRosterCounts countRosterSessions(
   List<SessionInfo> sessions, {
   required SessionVisibilityPreferences preferences,
@@ -211,6 +214,7 @@ SessionRosterCounts countRosterSessions(
   final rest = filters.copyWith(statuses: const {}, tools: const {});
   final statuses = <SessionStatus, int>{};
   final tools = <String, int>{};
+  var kept = 0;
   for (final key in tree.orderedKeys) {
     if (tree.parentKeyOf(key) != null) continue;
     final session = tree.sessionForKey(key)!;
@@ -218,10 +222,15 @@ SessionRosterCounts countRosterSessions(
     if (!filters.showHidden && (session.appHidden ?? false)) continue;
     if (!_originVisible(session.origin, preferences)) continue;
     if (!_matchesFilters(session, rest, now, status)) continue;
-    statuses[status] = (statuses[status] ?? 0) + 1;
-    tools[session.tool] = (tools[session.tool] ?? 0) + 1;
+    final stateKept =
+        filters.statuses.isEmpty || filters.statuses.contains(status);
+    final toolKept =
+        filters.tools.isEmpty || filters.tools.contains(session.tool);
+    if (toolKept) statuses[status] = (statuses[status] ?? 0) + 1;
+    if (stateKept) tools[session.tool] = (tools[session.tool] ?? 0) + 1;
+    if (stateKept && toolKept) kept++;
   }
-  return (statuses: statuses, tools: tools);
+  return (kept: kept, statuses: statuses, tools: tools);
 }
 
 /// Per-parent control over whether that parent's child subtree is displayed.
