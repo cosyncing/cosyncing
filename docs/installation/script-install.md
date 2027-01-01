@@ -237,6 +237,12 @@ Mac archives do not, so run the new signed all-in-one installer once with those
 clients closed to register them. Unrecognized clients and applications outside
 the exact destinations, including a macOS app in `/Applications`, stay unchanged.
 
+On a Mac, macOS asks for your login password when the updated desktop app starts
+for the first time, before its window opens. The app is not signed with an Apple
+certificate, so macOS takes each version for a new program. **Always Allow** lets
+it read the sign-ins it saved. After **Deny** the app opens without them, keeps
+them, and asks again at its next start.
+
 ### Linux sandbox
 
 Ubuntu 23.10 and later can restrict user namespaces through AppArmor.
