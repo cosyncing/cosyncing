@@ -1224,23 +1224,10 @@ class _RosterFilterMenuState extends State<_RosterFilterMenu> {
         if (WindowSizeClass.of(context) == WindowSizeClass.compact) {
           unawaited(
             _show(
-              showModalBottomSheet<void>(
-                context: context,
-                isScrollControlled: true,
-                builder: (sheetContext) => SafeArea(
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-                    ),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: MediaQuery.sizeOf(sheetContext).height * .85,
-                      ),
-                      child: SingleChildScrollView(
-                        child: _panel(() => Navigator.of(sheetContext).pop()),
-                      ),
-                    ),
-                  ),
+              showAppSheet<void>(
+                context,
+                builder: (sheetContext) => SingleChildScrollView(
+                  child: _panel(() => Navigator.of(sheetContext).pop()),
                 ),
               ),
             ),

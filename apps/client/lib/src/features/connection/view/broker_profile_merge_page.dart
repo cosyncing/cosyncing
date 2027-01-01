@@ -1,4 +1,5 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/design/components/contextual_details.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
@@ -213,18 +214,17 @@ class _BrokerProfileMergePageState
           const SizedBox(height: 20),
           SettingsRow(
             title: Text(l.routesMergeKeep),
-            trailing: DropdownButton<String>(
+            stackTrailing: true,
+            trailing: SettingsSelect<String>(
               value: _survivor,
               onChanged: _busy
                   ? null
-                  : (value) {
-                      if (value != null) setState(() => _survivor = value);
-                    },
-              items: [
+                  : (value) => setState(() => _survivor = value),
+              options: [
                 for (final profile in [widget.first, widget.second])
-                  DropdownMenuItem(
+                  SettingsSelectOption(
                     value: profile.id,
-                    child: Text(profile.displayName),
+                    label: profile.displayName,
                   ),
               ],
             ),
@@ -232,23 +232,18 @@ class _BrokerProfileMergePageState
           for (final conflict in _conflicts.entries) ...[
             Text(l.routesMergeConflict(conflict.key)),
             Text(l.routesMergeProxyHelp),
-            DropdownButton<String>(
+            AdaptivePicker<String?>(
               value: _choices[conflict.key],
-              isExpanded: true,
+              title: l.routesMergeConflict(conflict.key),
+              searchable: false,
               onChanged: _busy
                   ? null
-                  : (value) {
-                      if (value != null) {
-                        setState(() => _choices[conflict.key] = value);
-                      }
-                    },
-              items: [
+                  : (value) => setState(() => _choices[conflict.key] = value!),
+              options: [
                 for (final route in conflict.value)
-                  DropdownMenuItem(
+                  PickerOption(
                     value: route.id,
-                    child: Text(
-                      [route.label, _pathLabel(route, l)].join(' · '),
-                    ),
+                    label: [route.label, _pathLabel(route, l)].join(' · '),
                   ),
               ],
             ),

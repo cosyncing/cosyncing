@@ -95,12 +95,10 @@ class _ComposerBottomBar extends StatelessWidget {
   final bool touch;
 
   Future<void> _pickModelAndEffort(BuildContext context) async {
-    final selectedModel = await showModalBottomSheet<ModelOption>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
+    final selectedModel = await showAppSheet<ModelOption>(
+      context,
       builder: (context) => FractionallySizedBox(
-        heightFactor: 0.72,
+        heightFactor: 0.86,
         child: _ModelPickerSheet(
           models: models,
           selected: effectiveModel,
@@ -123,12 +121,10 @@ class _ComposerBottomBar extends StatelessWidget {
       if (selectedModel.serviceTiers?.isEmpty ?? true) return;
       applied = true;
     }
-    final selectedEffort = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
+    final selectedEffort = await showAppSheet<String>(
+      context,
       builder: (context) => FractionallySizedBox(
-        heightFactor: 0.72,
+        heightFactor: 0.86,
         child: _EffortPickerSheet(
           efforts: efforts,
           selected: isCurrent
@@ -156,10 +152,8 @@ class _ComposerBottomBar extends StatelessWidget {
   }
 
   Future<void> _pickPermissionMode(BuildContext context) async {
-    final selected = await showModalBottomSheet<ModeOption>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
+    final selected = await showAppSheet<ModeOption>(
+      context,
       builder: (context) => _PermissionModePickerSheet(
         modes: modes,
         selected: selectedPermissionMode,
@@ -1466,9 +1460,8 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
   }
 
   Future<void> _pickAgent() async {
-    final selected = await showModalBottomSheet<AgentOption>(
-      context: context,
-      showDragHandle: true,
+    final selected = await showAppSheet<AgentOption>(
+      context,
       builder: (context) => _AgentPickerSheet(
         agents: widget.agents,
         selected: widget.currentAgent,

@@ -1,5 +1,6 @@
 import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/components/stroke_icon.dart';
 import 'package:cosyncing_client/src/design/state_mark_colors.dart';
 import 'package:flutter/material.dart';
 
@@ -178,6 +179,19 @@ ThemeData buildAppTheme(
   return theme.copyWith(
     textTheme: textTheme,
     primaryTextTheme: _untracked(theme.primaryTextTheme),
+    actionIconTheme: const ActionIconThemeData(
+      backButtonIconBuilder: _backIcon,
+    ),
+    appBarTheme: theme.appBarTheme.copyWith(
+      toolbarHeight: 48,
+      titleTextStyle: Typography.englishLike2021.titleMedium!
+          .merge(textTheme.titleMedium)
+          .copyWith(
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+            color: t.textPrimary,
+          ),
+    ),
     // Material draws a notice as an inverse bar: white in dark mode, with its
     // button in the accent, which here is the bar's own color. It is a raised
     // plane of the active brightness instead, like a menu.
@@ -194,6 +208,11 @@ ThemeData buildAppTheme(
     ),
   );
 }
+
+/// The arrow of every page that can be left, in the app's own lines. Not a
+/// closure: themes compare by their parts.
+Widget _backIcon(BuildContext context) =>
+    const StrokeIcon(StrokeGlyph.back, size: 20);
 
 /// Material 3's per-role tracking (0.1-0.5 logical pixels) spaces Lato out
 /// noticeably at the small sizes this app uses; the reviewed design sets

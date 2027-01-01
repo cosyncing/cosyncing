@@ -47,8 +47,12 @@ class AdaptivePicker<T> extends StatefulWidget {
     this.searchable,
     this.trigger,
     this.placeholder = '',
+    this.inset = 8,
     super.key,
   });
+
+  /// Room left and right of the value.
+  final double inset;
 
   /// Selected or selectable domain value.
   final T value;
@@ -140,8 +144,8 @@ class _AdaptivePickerState<T> extends State<AdaptivePicker<T>> {
               ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 44),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: widget.inset,
                     vertical: 8,
                   ),
                   child: Row(
@@ -561,8 +565,6 @@ class AdaptivePickerFormField<T> extends FormField<T> {
            decoration: decoration.copyWith(
              errorText: state.errorText,
              enabled: onChanged != null,
-             border: InputBorder.none,
-             enabledBorder: InputBorder.none,
            ),
            isEmpty: state.value == null,
            child: AdaptivePicker<T?>(
@@ -570,6 +572,8 @@ class AdaptivePickerFormField<T> extends FormField<T> {
              value: state.value,
              title: decoration.labelText,
              placeholder: _pickerText(hint),
+             // The field has its own; the value stands below its label.
+             inset: 0,
              options: [
                for (final item in items)
                  PickerOption(

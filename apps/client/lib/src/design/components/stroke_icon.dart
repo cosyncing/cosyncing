@@ -225,6 +225,27 @@ enum StrokeGlyph {
 
   /// Long lines that go on below.
   wrap,
+
+  /// Colors and looks.
+  palette,
+
+  /// Kept data.
+  storage,
+
+  /// Use over time.
+  chart,
+
+  /// Everything that can be set.
+  sliders,
+
+  /// A keyboard.
+  keyboard,
+
+  /// A day.
+  calendar,
+
+  /// Files on their way in and out.
+  transfers,
 }
 
 /// Paints a [StrokeGlyph] at [size] logical pixels.
@@ -434,6 +455,28 @@ const Map<StrokeGlyph, List<String>> _outlines = {
   StrokeGlyph.code: ['M8 7l-5 5 5 5M16 7l5 5-5 5'],
   StrokeGlyph.table: ['R4 5 16 14 2', 'M4 10h16M10 5v14'],
   StrokeGlyph.wrap: ['M4 6h16M4 12h13a3 3 0 0 1 0 6h-5m2-2-2 2 2 2M4 18h4'],
+  StrokeGlyph.palette: [
+    'M12 3.5a8.5 8.5 0 0 0 0 17c1.4 0 1.9-.9 1.6-2-.4-1.4.5-2.5 1.9-2.5h1.5a3.5 3.5 0 0 0 3.5-3.5C20.5 7 16.7 3.5 12 3.5z',
+    'C7.8 11.5 .6',
+    'C10.5 7.8 .6',
+    'C14.8 8 .6',
+  ],
+  StrokeGlyph.storage: [
+    'M5 6a7 2.8 0 1 0 14 0a7 2.8 0 1 0-14 0z',
+    'M5 6v12a7 2.8 0 0 0 14 0V6M5 12a7 2.8 0 0 0 14 0',
+  ],
+  StrokeGlyph.chart: ['M4 20h16M6.5 20v-7M12 20V5M17.5 20v-10'],
+  StrokeGlyph.sliders: [
+    'M4 8h8.5M17.5 8H20M4 16h2.5M11.5 16H20',
+    'C15 8 2.5',
+    'C9 16 2.5',
+  ],
+  StrokeGlyph.keyboard: [
+    'R3 6 18 12 2',
+    'M7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8',
+  ],
+  StrokeGlyph.calendar: ['R4 5 16 15 2', 'M4 10h16M8 3v4M16 3v4'],
+  StrokeGlyph.transfers: ['M8 4v15m-4-4 4 4 4-4M16 20V5m-4 4 4-4 4 4'],
 };
 
 /// Parsed once per glyph; the outlines are constant.

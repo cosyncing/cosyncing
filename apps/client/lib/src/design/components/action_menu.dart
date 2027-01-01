@@ -97,7 +97,14 @@ Future<T?> showAppSheet<T>(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const SheetHandle(),
-              Flexible(child: builder(context)),
+              // The keyboard is taken care of above.
+              Flexible(
+                child: MediaQuery.removeViewInsets(
+                  context: context,
+                  removeBottom: true,
+                  child: Builder(builder: builder),
+                ),
+              ),
             ],
           ),
         ),

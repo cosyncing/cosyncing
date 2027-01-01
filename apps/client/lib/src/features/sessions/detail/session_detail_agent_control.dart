@@ -38,9 +38,8 @@ class _ComposerAgentControl extends StatelessWidget {
   final ValueChanged<AgentOption> onSelected;
 
   Future<void> _pick(BuildContext context) async {
-    final selected = await showModalBottomSheet<AgentOption>(
-      context: context,
-      showDragHandle: true,
+    final selected = await showAppSheet<AgentOption>(
+      context,
       builder: (context) => _AgentPickerSheet(
         agents: agents,
         selected: currentAgent,

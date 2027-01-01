@@ -77,42 +77,42 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final categories = <SettingsLinkTile>[
       SettingsLinkTile(
         tileKey: const Key('settings-category-display'),
-        icon: Icons.palette_outlined,
+        icon: StrokeGlyph.palette,
         title: l10n.settingsCategoryDisplayTitle,
         subtitle: l10n.settingsCategoryDisplaySubtitle,
         onTap: () => openCategory(SettingsCategory.display),
       ),
       SettingsLinkTile(
         tileKey: const Key('settings-category-notifications'),
-        icon: Icons.notifications_outlined,
+        icon: StrokeGlyph.bell,
         title: l10n.settingsCategoryNotificationsTitle,
         subtitle: l10n.settingsCategoryNotificationsSubtitle,
         onTap: () => openCategory(SettingsCategory.notifications),
       ),
       SettingsLinkTile(
         tileKey: const Key('settings-category-broker'),
-        icon: Icons.storage_outlined,
+        icon: StrokeGlyph.server,
         title: l10n.settingsCategoryBrokerTitle,
         subtitle: l10n.settingsCategoryBrokerSubtitle,
         onTap: () => openCategory(SettingsCategory.broker),
       ),
       SettingsLinkTile(
         tileKey: const Key('settings-category-agents'),
-        icon: Icons.smart_toy_outlined,
+        icon: StrokeGlyph.agent,
         title: l10n.settingsEnhancementAgentsQuota,
         subtitle: l10n.settingsEnhancementAgentsQuotaHint,
         onTap: () => openCategory(SettingsCategory.agents),
       ),
       SettingsLinkTile(
         tileKey: const Key('settings-category-usage'),
-        icon: Icons.query_stats_outlined,
+        icon: StrokeGlyph.chart,
         title: l10n.usageHubTileTitle,
         subtitle: l10n.usageHubTileSubtitle,
         onTap: () => openCategory(SettingsCategory.usage),
       ),
       SettingsLinkTile(
         tileKey: const Key('settings-category-general'),
-        icon: Icons.tune_outlined,
+        icon: StrokeGlyph.sliders,
         title: l10n.settingsCategoryGeneralTitle,
         subtitle: nativeUpdatesSupported
             ? l10n.settingsCategoryGeneralNativeSubtitle
@@ -152,7 +152,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       decoration: InputDecoration(
         hintText: l10n.settingsSearch,
         isDense: true,
-        prefixIcon: const Icon(Icons.search, size: 16),
+        prefixIcon: const Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: StrokeIcon(StrokeGlyph.search, size: 16),
+        ),
         prefixIconConstraints: const BoxConstraints(minWidth: 36),
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
         suffixIcon: searching
@@ -209,7 +213,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 key: const Key('settings-back-to-sessions'),
                 tooltip: l10n.settingsBackToSessions,
                 onPressed: () => context.go(sessionsRoute),
-                icon: const Icon(Icons.arrow_back),
+                icon: const StrokeIcon(StrokeGlyph.back, size: 20),
               )
             : WorkspaceFrameScope.leadingButton(context),
         title: Text(l10n.settingsTitle),
@@ -239,7 +243,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 ),
                                 minLeadingWidth: 16,
                                 horizontalTitleGap: 8,
-                                leading: Icon(category.icon, size: 16),
+                                leading: StrokeIcon(category.icon, size: 16),
                                 title: Text(
                                   category.title,
                                   style: Theme.of(context).textTheme.bodySmall,

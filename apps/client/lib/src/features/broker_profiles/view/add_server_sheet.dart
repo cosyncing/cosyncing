@@ -2,6 +2,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -37,21 +38,16 @@ Widget textWithPairCommand(BuildContext context, String text, {Key? key}) {
 /// switcher so both offer the same two ways in.
 Future<void> showAddServerChoices(BuildContext context) async {
   final l10n = AppLocalizations.of(context);
-  final choice = await showModalBottomSheet<_AddServerChoice>(
-    context: context,
-    showDragHandle: true,
+  final choice = await showAppSheet<_AddServerChoice>(
+    context,
     builder: (context) => SafeArea(
       child: ListView(
         shrinkWrap: true,
         padding: const EdgeInsets.only(bottom: 12),
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(
-              l10n.serversAddTitle,
-              key: const Key('servers-add-title'),
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+          SheetHeading(
+            key: const Key('servers-add-title'),
+            MenuHeading(title: l10n.serversAddTitle),
           ),
           ListTile(
             key: const Key('servers-add-pair'),

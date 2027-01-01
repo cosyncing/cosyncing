@@ -4,6 +4,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/app/router/session_routes.dart';
 import 'package:cosyncing_client/src/design/app_fonts.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/design/components/contextual_details.dart';
 import 'package:cosyncing_client/src/errors/diagnostic_details.dart';
@@ -212,7 +213,7 @@ class _TransferManagerPageState extends ConsumerState<TransferManagerPage> {
                     key: const Key('transfers-back-to-sessions'),
                     tooltip: l10n.backToSessions,
                     onPressed: () => context.go(sessionsRoute),
-                    icon: const Icon(Icons.arrow_back),
+                    icon: const StrokeIcon(StrokeGlyph.back, size: 20),
                   )
                 : null,
             title: Text(l10n.transfersTitle),
@@ -226,7 +227,7 @@ class _TransferManagerPageState extends ConsumerState<TransferManagerPage> {
                   onPressed: () => ref
                       .read(sessionArtifactTransferControllerProvider.notifier)
                       .clearTerminalTransfers(),
-                  icon: const Icon(Icons.delete_sweep_outlined),
+                  icon: const StrokeIcon(StrokeGlyph.remove),
                 ),
             ],
           ),
@@ -610,13 +611,17 @@ class _TransferSearchField extends StatelessWidget {
       decoration: InputDecoration(
         hintText: l10n.transferSearchLabel,
         labelText: l10n.transferSearchLabel,
-        prefixIcon: const Icon(Icons.search),
+        prefixIcon: const Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: StrokeIcon(StrokeGlyph.search),
+        ),
         suffixIcon: query.trim().isEmpty
             ? null
             : IconButton(
                 key: const ValueKey('transfer-manager-search-clear'),
                 tooltip: l10n.clearSearch,
-                icon: const Icon(Icons.clear),
+                icon: const StrokeIcon(StrokeGlyph.close),
                 onPressed: onClearSearch,
               ),
       ),

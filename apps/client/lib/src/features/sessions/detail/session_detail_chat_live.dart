@@ -119,10 +119,8 @@ class _ChatPanel extends ConsumerWidget {
   /// Opens the slash-command sheet. Selection, args parsing and send all stay
   /// owned by the page — the sheet only presents them.
   Future<void> _openCommandPicker(BuildContext context, bool enabled) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
+    return showAppSheet<void>(
+      context,
       builder: (_) => _CommandPickerSheet(
         commands: commands,
         initialCommandName: selectedCommand?.name,

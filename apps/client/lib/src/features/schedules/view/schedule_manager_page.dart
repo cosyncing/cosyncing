@@ -39,10 +39,8 @@ class _ScheduleManagerPageState extends ConsumerState<ScheduleManagerPage> {
   }
 
   Future<void> _edit(ScheduleRecord schedule) async {
-    final update = await showModalBottomSheet<ScheduleUpdate>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
+    final update = await showAppSheet<ScheduleUpdate>(
+      context,
       builder: (context) => _ScheduleEditor(schedule: schedule),
     );
     if (update == null || !mounted) return;
@@ -89,7 +87,7 @@ class _ScheduleManagerPageState extends ConsumerState<ScheduleManagerPage> {
                 : () => unawaited(
                     ref.read(scheduleControllerProvider.notifier).load(),
                   ),
-            icon: const Icon(Icons.refresh),
+            icon: const StrokeIcon(StrokeGlyph.refresh),
           ),
         ],
       ),
@@ -591,7 +589,7 @@ class _ScheduleEditorState extends ConsumerState<_ScheduleEditor> {
           children: [
             Text(
               l10n.scheduleEditorTitle,
-              style: Theme.of(context).textTheme.titleLarge,
+              style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 16),
             TextField(

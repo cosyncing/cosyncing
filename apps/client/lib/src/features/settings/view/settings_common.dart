@@ -36,7 +36,7 @@ class SettingsLinkTile {
   final bool showAttentionDot;
 
   /// Leading glyph.
-  final IconData icon;
+  final StrokeGlyph icon;
 
   /// Row label.
   final String title;
@@ -83,7 +83,7 @@ class SettingsLinkGroup extends StatelessWidget {
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  Icon(tile.icon, size: 20, color: tokens.textSecondary),
+                  StrokeIcon(tile.icon, size: 20, color: tokens.textSecondary),
                   if (tile.showAttentionDot)
                     Positioned(
                       top: -2,
@@ -95,8 +95,9 @@ class SettingsLinkGroup extends StatelessWidget {
             ),
             title: Text(tile.title),
             subtitle: Text(tile.subtitle),
-            trailing: Icon(
-              Icons.chevron_right,
+            trailing: StrokeIcon(
+              StrokeGlyph.chevronDown,
+              quarterTurns: 3,
               size: 16,
               color: tokens.textTertiary,
             ),
@@ -345,8 +346,18 @@ class SettingsRow extends StatelessWidget {
             ? CrossAxisAlignment.end
             : CrossAxisAlignment.center,
         children: [
-          if (leading != null) ...[leading, const SizedBox(width: 12)],
-          Expanded(child: text),
+          // The symbol keeps to the middle of its text in either case.
+          Expanded(
+            child: leading == null
+                ? text
+                : Row(
+                    children: [
+                      leading,
+                      const SizedBox(width: 12),
+                      Expanded(child: text),
+                    ],
+                  ),
+          ),
           if (trailing != null && !stacked) ...[
             const SizedBox(width: 16),
             if (compactSelect) Flexible(child: trailing) else trailing,

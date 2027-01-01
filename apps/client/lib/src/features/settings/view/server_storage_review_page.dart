@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/design/components/contextual_details.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
 import 'package:cosyncing_client/src/features/storage/data/server_storage_session.dart';
@@ -213,42 +214,39 @@ class _ServerStorageReviewPageState extends State<ServerStorageReviewPage> {
             },
           ),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 16,
-            runSpacing: 8,
+          Row(
             children: [
-              DropdownButton<int>(
-                value: _days,
-                items: [
-                  DropdownMenuItem(value: 0, child: Text(l10n.storageAll)),
-                  DropdownMenuItem(value: 7, child: Text(l10n.storageOlder7)),
-                  DropdownMenuItem(value: 30, child: Text(l10n.storageOlder30)),
-                ],
-                onChanged: _busy
-                    ? null
-                    : (value) {
-                        _days = value!;
-                        unawaited(_load(filterChanged: true));
-                      },
+              Expanded(
+                child: AdaptivePicker<int>(
+                  value: _days,
+                  options: [
+                    PickerOption(value: 0, label: l10n.storageAll),
+                    PickerOption(value: 7, label: l10n.storageOlder7),
+                    PickerOption(value: 30, label: l10n.storageOlder30),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (value) {
+                          _days = value;
+                          unawaited(_load(filterChanged: true));
+                        },
+                ),
               ),
-              DropdownButton<bool>(
-                value: _largest,
-                items: [
-                  DropdownMenuItem(
-                    value: false,
-                    child: Text(l10n.storageNewest),
-                  ),
-                  DropdownMenuItem(
-                    value: true,
-                    child: Text(l10n.storageLargest),
-                  ),
-                ],
-                onChanged: _busy
-                    ? null
-                    : (value) {
-                        _largest = value!;
-                        unawaited(_load());
-                      },
+              const SizedBox(width: 16),
+              Expanded(
+                child: AdaptivePicker<bool>(
+                  value: _largest,
+                  options: [
+                    PickerOption(value: false, label: l10n.storageNewest),
+                    PickerOption(value: true, label: l10n.storageLargest),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (value) {
+                          _largest = value;
+                          unawaited(_load());
+                        },
+                ),
               ),
             ],
           ),

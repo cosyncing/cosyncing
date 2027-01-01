@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/design/components/contextual_details.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_route_probe.dart';
@@ -214,7 +215,7 @@ class _BrokerAddressEditorState extends ConsumerState<BrokerAddressEditor> {
                         child: Text(l.proxyBrowserPath),
                       ),
                   ] else ...[
-                    DropdownButtonFormField<String>(
+                    AdaptivePickerFormField<String>(
                       initialValue: _proxy ?? '',
                       decoration: InputDecoration(
                         labelText: l.proxyLabel,

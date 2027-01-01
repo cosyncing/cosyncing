@@ -572,32 +572,29 @@ class _BrokerAddressesPageState extends ConsumerState<BrokerAddressesPage> {
             SettingsRow(
               title: Text(l.routesMode),
               subtitle: Text(l.routesAutomaticHelp),
-              trailing: DropdownButton<BrokerRouteMode>(
+              stackTrailing: true,
+              trailing: SettingsSelect<BrokerRouteMode>(
                 value: state.server.mode,
                 onChanged: _busy
                     ? null
-                    : (mode) {
-                        if (mode != null) {
-                          unawaited(
-                            _mode(
-                              mode,
-                              mode == BrokerRouteMode.fixed
-                                  ? state.server.addresses
-                                        .where((a) => a.enabled)
-                                        .firstOrNull
-                                  : null,
-                            ),
-                          );
-                        }
-                      },
-                items: [
-                  DropdownMenuItem(
+                    : (mode) => unawaited(
+                        _mode(
+                          mode,
+                          mode == BrokerRouteMode.fixed
+                              ? state.server.addresses
+                                    .where((a) => a.enabled)
+                                    .firstOrNull
+                              : null,
+                        ),
+                      ),
+                options: [
+                  SettingsSelectOption(
                     value: BrokerRouteMode.automatic,
-                    child: Text(l.routesAutomatic),
+                    label: l.routesAutomatic,
                   ),
-                  DropdownMenuItem(
+                  SettingsSelectOption(
                     value: BrokerRouteMode.fixed,
-                    child: Text(l.routesFixed),
+                    label: l.routesFixed,
                   ),
                 ],
               ),
