@@ -26,6 +26,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   above the message box, one for each kind and only while there is something, as in
   the desktop app. A tap lists them with their figures and times; an agent's own
   session is one tap further. What waits for your answer is shown in full.
+- The two bars above a session take less room on a phone, and the lower one slides
+  away while you read down. A small pull the other way brings it back.
+- On an Android phone, **Settings › Appearance › Full screen** hides the clock, the
+  battery and the phone's buttons; swipe from an edge to see them. Beside a camera
+  hole stands the bar of the session, so that strip is not lost. Off at first.
 
 ### Fixed
 

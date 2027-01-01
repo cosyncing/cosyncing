@@ -51,7 +51,7 @@ class OpenSessionsTabStrip extends ConsumerStatefulWidget {
   static const double height = 40;
 
   /// Compact strip height.
-  static const double compactHeight = 46;
+  static const double compactHeight = 40;
 
   /// Space above and below a tab, where the strip's plane shows.
   static const double tabInset = 4;

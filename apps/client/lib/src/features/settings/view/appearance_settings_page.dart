@@ -4,6 +4,7 @@ import 'package:cosyncing_client/src/features/settings/controller/locale_control
 import 'package:cosyncing_client/src/features/settings/controller/theme_controller.dart';
 import 'package:cosyncing_client/src/features/settings/controller/ui_scale_controller.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
+import 'package:cosyncing_client/src/platform/android/android_full_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -141,6 +142,18 @@ class AppearanceSettingsSection extends ConsumerWidget {
                   ),
             ),
           ),
+          if (androidFullScreenSupported)
+            SettingsSwitchRow(
+              tileKey: const Key('appearance-full-screen'),
+              title: l10n.fullScreenLabel,
+              subtitle: l10n.fullScreenHint,
+              value:
+                  ref.watch(androidFullScreenControllerProvider).valueOrNull ??
+                  false,
+              onChanged: (enabled) => ref
+                  .read(androidFullScreenControllerProvider.notifier)
+                  .setEnabled(enabled: enabled),
+            ),
         ],
       ),
     );

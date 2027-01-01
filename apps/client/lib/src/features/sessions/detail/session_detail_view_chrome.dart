@@ -5,10 +5,13 @@ part of 'session_detail_page.dart';
 const double kSessionStripHeight = 48;
 
 /// The same on a phone, where the tab right above already names the session.
-const double kSessionStripPhoneHeight = 44;
+const double kSessionStripPhoneHeight = 36;
 
 /// The row leaves out find and changes, which its menu has too, below this.
 const double _kSessionStripRoomWidth = 340;
+
+/// A camera hole divides the row where this much is left on both sides of it.
+const double _kBesideHoleWidth = 130;
 
 /// One live-only OpenCode retry line below the fixed session strip.
 class _OpenCodeRetryStatusBand extends StatelessWidget {
@@ -95,7 +98,11 @@ class _SessionTopStrip extends StatelessWidget {
     this.viewLabel,
     this.onBack,
     this.onPopRoute,
+    this.hole,
   });
+
+  /// The camera hole in this row, when it stands at the top of a full screen.
+  final Rect? hole;
 
   final String title;
   final SessionStatus? status;
@@ -182,7 +189,6 @@ class _SessionTopStrip extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final room = constraints.maxWidth >= _kSessionStripRoomWidth;
         Widget view(
           String key,
           String tooltip,
@@ -199,6 +205,103 @@ class _SessionTopStrip extends StatelessWidget {
             color: tokens.textSecondary,
           ),
         );
+        // Beside a hole in the middle the name stands before it and the views
+        // after it; the state in words has no room there. A hole in a corner
+        // only moves the row's edge.
+        final hole = this.hole;
+        final after = hole == null ? 0.0 : constraints.maxWidth - hole.right;
+        final middle =
+            hole != null &&
+            hole.left >= _kBesideHoleWidth &&
+            after >= _kBesideHoleWidth;
+        final atStart =
+            hole != null &&
+            !middle &&
+            hole.center.dx < constraints.maxWidth / 2;
+        final start = atStart
+            ? hole.right + 4
+            : leadingBack != null
+            ? 4.0
+            : _ReadableColumn.gutterFor(constraints.maxWidth);
+        final room = middle
+            ? after >= 174
+            : constraints.maxWidth >= _kSessionStripRoomWidth;
+        final name = [
+          if (back != null)
+            _StripBackButton(
+              key: const Key('session-detail-view-back'),
+              tooltip: l10n.sessionViewBackTooltip,
+              onPressed: back,
+            )
+          else if (onPopRoute != null)
+            // Material's own BackButton, not a look-alike: this leaves
+            // route, and the compact layout hides the bottom nav on the
+            // promise that detail stays poppable.
+            BackButton(
+              key: const Key('session-detail-route-back'),
+              onPressed: onPopRoute,
+              style: _stripIconButtonStyle(context),
+            ),
+          Expanded(
+            child: viewLabel != null
+                ? MarqueeText(
+                    viewLabel!,
+                    key: const Key('session-detail-view-title'),
+                    playOnTap: true,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  )
+                : Tooltip(
+                    message: '${l10n.conversationEnhancementDetails}\n$title',
+                    child: InkWell(
+                      key: const Key('session-detail-information'),
+                      borderRadius: BorderRadius.circular(
+                        tokens.radiusSm,
+                      ),
+                      onTap: onInformation,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (!phone)
+                              MarqueeText(
+                                title,
+                                key: const Key('session-detail-heading'),
+                                playOnTap: true,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            under,
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+        ];
+        final views = [
+          if (room)
+            if (onFind case final onFind?)
+              view(
+                'session-detail-find',
+                l10n.sessionFind,
+                StrokeGlyph.search,
+                onFind,
+              ),
+          if (room)
+            view(
+              'session-detail-changes',
+              l10n.sessionViewChanges,
+              StrokeGlyph.changes,
+              onChanges,
+            ),
+          files,
+          menu,
+        ];
         return ConstrainedBox(
           key: const Key('session-detail-top-strip'),
           constraints: BoxConstraints(
@@ -206,116 +309,150 @@ class _SessionTopStrip extends StatelessWidget {
             minHeight: phone ? kSessionStripPhoneHeight : kSessionStripHeight,
           ),
           child: Padding(
-            padding: EdgeInsetsDirectional.only(
-              start: leadingBack != null
+            padding: EdgeInsets.only(
+              left: start,
+              right: hole != null && !middle && !atStart
+                  ? constraints.maxWidth - hole.left + 4
+                  : phone
                   ? 4
-                  : _ReadableColumn.gutterFor(constraints.maxWidth),
-              end: phone ? 4 : 12,
+                  : 12,
             ),
             child: Row(
-              children: [
-                if (back != null)
-                  _StripBackButton(
-                    key: const Key('session-detail-view-back'),
-                    tooltip: l10n.sessionViewBackTooltip,
-                    onPressed: back,
-                  )
-                else if (onPopRoute != null)
-                  // Material's own BackButton, not a look-alike: this leaves
-                  // route, and the compact layout hides the bottom nav on the
-                  // promise that detail stays poppable.
-                  BackButton(
-                    key: const Key('session-detail-route-back'),
-                    onPressed: onPopRoute,
-                    style: _stripIconButtonStyle(context),
-                  ),
-                Expanded(
-                  child: viewLabel != null
-                      ? MarqueeText(
-                          viewLabel!,
-                          key: const Key('session-detail-view-title'),
-                          playOnTap: true,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        )
-                      : Tooltip(
-                          message:
-                              '${l10n.conversationEnhancementDetails}\n$title',
-                          child: InkWell(
-                            key: const Key('session-detail-information'),
-                            borderRadius: BorderRadius.circular(
-                              tokens.radiusSm,
-                            ),
-                            onTap: onInformation,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (!phone)
-                                    MarqueeText(
-                                      title,
-                                      key: const Key('session-detail-heading'),
-                                      playOnTap: true,
-                                      style: theme.textTheme.bodyMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                    ),
-                                  under,
-                                ],
-                              ),
-                            ),
+              children: middle
+                  ? [
+                      SizedBox(
+                        width: hole.left - start,
+                        child: Row(children: name),
+                      ),
+                      SizedBox(width: hole.width),
+                      Expanded(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: views,
+                        ),
+                      ),
+                    ]
+                  : [
+                      ...name,
+                      const SizedBox(width: 8),
+                      // Not a loose Flexible beside the name: Flex would keep
+                      // half the free width for these few words. The cap ends
+                      // long ones in dots at a large text size.
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: math.min(240, constraints.maxWidth * .45),
+                        ),
+                        child: KeyedSubtree(
+                          key: const Key('session-detail-bottom-status-button'),
+                          child: _StatusChipButton(
+                            control: control,
+                            status: status,
+                            freshness: freshness,
+                            badgeLabel: badgeLabel,
+                            onTap: onStatusTap,
+                            restoringDrive: restoringDrive,
+                            roomy: constraints.maxWidth >= 480,
                           ),
                         ),
-                ),
-                const SizedBox(width: 8),
-                // Not a loose Flexible beside the expanded name: Flex would
-                // keep half the free width for these few words. The cap makes
-                // long ones end in dots at a large text size.
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: math.min(240, constraints.maxWidth * .45),
-                  ),
-                  child: KeyedSubtree(
-                    key: const Key('session-detail-bottom-status-button'),
-                    child: _StatusChipButton(
-                      control: control,
-                      status: status,
-                      freshness: freshness,
-                      badgeLabel: badgeLabel,
-                      onTap: onStatusTap,
-                      restoringDrive: restoringDrive,
-                      roomy: constraints.maxWidth >= 480,
-                    ),
-                  ),
-                ),
-                if (room)
-                  if (onFind case final onFind?)
-                    view(
-                      'session-detail-find',
-                      l10n.sessionFind,
-                      StrokeGlyph.search,
-                      onFind,
-                    ),
-                if (room)
-                  view(
-                    'session-detail-changes',
-                    l10n.sessionViewChanges,
-                    StrokeGlyph.changes,
-                    onChanges,
-                  ),
-                files,
-                menu,
-              ],
+                      ),
+                      ...views,
+                    ],
             ),
           ),
         );
       },
     );
   }
+}
+
+/// A row that slides away upward and comes back.
+class _SlidingRow extends StatelessWidget {
+  const _SlidingRow({required this.away, required this.child});
+
+  final bool away;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(end: away ? 0 : 1),
+    duration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 160),
+    curve: Curves.easeOutCubic,
+    builder: (context, shown, child) => ExcludeFocus(
+      excluding: away,
+      child: ClipRect(
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: shown,
+          child: child,
+        ),
+      ),
+    ),
+    child: child,
+  );
+}
+
+/// Tells [away] whether the reader is on the way down through [child]: true
+/// after a little way towards the newest, false after a small pull back, near
+/// the beginning, and where there is nothing to scroll. What moves by itself,
+/// such as an answer that grows, does not count.
+class _ReadingDown extends StatefulWidget {
+  const _ReadingDown({required this.away, required this.child});
+
+  final ValueNotifier<bool> away;
+  final Widget child;
+
+  @override
+  State<_ReadingDown> createState() => _ReadingDownState();
+}
+
+class _ReadingDownState extends State<_ReadingDown> {
+  static const double _enoughDown = 32;
+  static const double _enoughUp = 8;
+
+  bool _byHand = false;
+
+  /// How far the reader went since the last turn, down or up.
+  double _way = 0;
+
+  bool _onScroll(ScrollNotification event) {
+    if (event.depth != 0 || event.metrics.axis != Axis.vertical) return false;
+    switch (event) {
+      case UserScrollNotification():
+        _byHand = event.direction != ScrollDirection.idle;
+      case ScrollUpdateNotification(:final scrollDelta?) when _byHand:
+        _way = (scrollDelta > 0) == (_way > 0)
+            ? _way + scrollDelta
+            : scrollDelta;
+        if (_way < -_enoughUp ||
+            event.metrics.extentBefore < kSessionStripPhoneHeight) {
+          widget.away.value = false;
+        } else if (_way > _enoughDown) {
+          widget.away.value = true;
+        }
+    }
+    return false;
+  }
+
+  bool _onMetrics(ScrollMetricsNotification event) {
+    if (event.depth == 0 &&
+        event.metrics.axis == Axis.vertical &&
+        event.metrics.maxScrollExtent <= event.metrics.minScrollExtent) {
+      widget.away.value = false;
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: _onMetrics,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _onScroll,
+          child: widget.child,
+        ),
+      );
 }
 
 /// Everything about a session: its full name, to change it too, where it runs,
@@ -376,12 +513,12 @@ Future<void> _showSessionInformation(
   ),
 );
 
-/// Shared sizing for the strip's icon buttons: 40dp under a finger, 32dp beside
-/// a mouse, holding a glyph that grows with the ambient text scale.
+/// Shared sizing for the strip's icon buttons: as high as the row on a phone,
+/// 32dp beside a mouse, holding a glyph that grows with the text scale.
 ButtonStyle _stripIconButtonStyle(BuildContext context) {
-  final extent = Size.square(
-    WindowSizeClass.of(context) == WindowSizeClass.compact ? 40 : 32,
-  );
+  final extent = WindowSizeClass.of(context) == WindowSizeClass.compact
+      ? const Size(38, kSessionStripPhoneHeight)
+      : const Size.square(32);
   return IconButton.styleFrom(
     iconSize: MediaQuery.textScalerOf(context).scale(16),
     minimumSize: extent,

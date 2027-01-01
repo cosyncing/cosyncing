@@ -321,13 +321,13 @@ void main() {
             tester
                 .getSize(find.byKey(const Key('session-detail-top-strip')))
                 .height,
-            width < 600 ? 44 : 48,
+            width < 600 ? 36 : 48,
           );
           expect(
             tester
                 .getSize(find.byKey(const Key('session-detail-view-menu')))
                 .height,
-            width < 600 ? 40 : 32,
+            width < 600 ? 36 : 32,
             reason:
                 'menu button must fit the strip at ${width}px in $brightness',
           );

@@ -14,6 +14,7 @@
 //   5. platform toggles: keep running when closed, stay connected on Android.
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
 import 'package:broker_client_flutter/broker_client_flutter.dart';
 import 'package:broker_contract/broker_contract.dart';
@@ -1923,5 +1924,91 @@ void main() {
       expect(app.isOn(background), isFalse);
       expect(app.isEnabled(background), isFalse);
     });
+
+    featureTest('full screen on Android hides the bars of the phone, and the '
+        "session's bar stands beside the camera hole", (f) async {
+      final studio = await studioSeeded(f);
+      studio.addSession('s1', 'Fix login', cwd: '/work/studio');
+      final modes = <Object?>[];
+      f.tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method.startsWith('SystemChrome.setEnabledSystemUI')) {
+            modes.add(call.arguments);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => f.tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      const fullScreen = 'appearance-full-screen';
+      var app = await f.launch(
+        viewport: FeatureViewport.phone,
+        initialLocation: appearanceSettingsRoute,
+      );
+      expect(app.isOn(fullScreen), isFalse);
+      expect(modes, isEmpty);
+      await app.toggle(fullScreen);
+      expect(modes, ['SystemUiMode.immersiveSticky']);
+
+      // Android keeps the strip of the hole from the page.
+      const hole = Rect.fromLTWH(180, 0, 30, 36);
+      final view = f.tester.view
+        ..padding = const FakeViewPadding(top: 36)
+        ..viewPadding = const FakeViewPadding(top: 36)
+        ..displayFeatures = const [
+          DisplayFeature(
+            bounds: hole,
+            type: DisplayFeatureType.cutout,
+            state: DisplayFeatureState.unknown,
+          ),
+        ];
+      addTearDown(() {
+        view
+          ..resetPadding()
+          ..resetViewPadding()
+          ..resetDisplayFeatures();
+      });
+      app = await f.restart(initialLocation: '/sessions/codex/s1');
+      final bar = find.byKey(const Key('session-detail-top-strip'));
+      final tabs = find.byKey(const Key('open-session-tab-codex/s1'));
+      await app.waitFor(bar);
+      expect(f.tester.getRect(bar), const Rect.fromLTWH(0, 0, 390, 36));
+      expect(f.tester.getTopLeft(tabs).dy, greaterThanOrEqualTo(36));
+      final name = find.byKey(const Key('session-detail-context-label'));
+      expect(
+        f.tester.getRect(name).right,
+        lessThanOrEqualTo(hole.left),
+      );
+      expect(
+        f.tester.getRect(find.byKey(const Key('session-detail-find'))).left,
+        greaterThanOrEqualTo(hole.right),
+      );
+      // It is the same bar: its menu changes the view of this session.
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-detail-view-item-status');
+      expect(
+        find.descendant(
+          of: bar,
+          matching: find.byKey(const Key('session-detail-view-back')),
+        ),
+        findsOneWidget,
+      );
+      await app.tapKey('session-detail-view-back');
+
+      await app.go(appearanceSettingsRoute);
+      await app.toggle(fullScreen);
+      expect(modes.last, hasLength(2));
+      await app.go('/sessions/codex/s1');
+      await app.waitFor(bar);
+      expect(
+        f.tester.getTopLeft(bar).dy,
+        greaterThanOrEqualTo(f.tester.getBottomLeft(tabs).dy),
+      );
+    }, platform: TargetPlatform.android);
   });
 }

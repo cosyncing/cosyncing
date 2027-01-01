@@ -61,8 +61,9 @@ class SessionFilesButton extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final t = context.tokens;
     final extent = WindowSizeClass.of(context) == WindowSizeClass.compact
-        ? 40.0
-        : 32.0;
+        // As high as the session's bar.
+        ? const Size(38, 36)
+        : const Size.square(32);
     return Tooltip(
       message: l10n.sessionViewFiles,
       excludeFromSemantics: true,
@@ -73,8 +74,8 @@ class SessionFilesButton extends ConsumerWidget {
           child: TextButton(
             style: TextButton.styleFrom(
               foregroundColor: t.textSecondary,
-              minimumSize: Size.square(extent),
-              fixedSize: open == 0 ? Size.square(extent) : null,
+              minimumSize: extent,
+              fixedSize: open == 0 ? extent : null,
               padding: EdgeInsets.symmetric(horizontal: open == 0 ? 0 : 8),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),

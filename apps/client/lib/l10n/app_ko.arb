@@ -24,6 +24,8 @@
   "textSizeStandard": "표준",
   "textSizeLarge": "크게",
   "textSizeExtraLarge": "아주 크게",
+  "fullScreenLabel": "전체 화면",
+  "fullScreenHint": "휴대전화의 시계, 배터리, 버튼을 숨깁니다. 화면 가장자리에서 밀면 다시 보입니다.",
   "densityLabel": "밀도",
   "densityCompact": "좁게",
   "densityComfortable": "보통",

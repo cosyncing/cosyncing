@@ -13,6 +13,7 @@ class _SessionPlaces extends ConsumerStatefulWidget {
     required this.source,
     required this.room,
     required this.drawerLayout,
+    required this.strip,
     required this.onOpenRoster,
     required this.showLiveStatus,
     required this.promptTargetKey,
@@ -33,6 +34,10 @@ class _SessionPlaces extends ConsumerStatefulWidget {
   /// How two places would stand, or null where only one fits.
   final WorkspaceSplitWay? room;
   final bool drawerLayout;
+
+  /// The strip beside a camera hole at the top of a full screen. One session
+  /// has its bar there; over two it stays empty.
+  final CameraStrip? strip;
   final VoidCallback? onOpenRoster;
   final bool showLiveStatus;
   final String? promptTargetKey;
@@ -51,6 +56,9 @@ class _SessionPlacesState extends ConsumerState<_SessionPlaces> {
   /// The tab being moved, where it is, and where letting go would put it.
   final ValueNotifier<_Pulled?> _pulled = ValueNotifier(null);
 
+  /// The bars of the sessions, while they stand beside a camera hole.
+  final SessionBars _bars = SessionBars();
+
   /// As last built, for a tab that is let go of.
   WorkspaceSplitLayout? _layout;
 
@@ -65,6 +73,7 @@ class _SessionPlacesState extends ConsumerState<_SessionPlaces> {
   @override
   void dispose() {
     _pulled.dispose();
+    _bars.dispose();
     super.dispose();
   }
 
@@ -79,7 +88,39 @@ class _SessionPlacesState extends ConsumerState<_SessionPlaces> {
   void _use({required bool second}) => _tabs.useSide(second: second);
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) {
+    final strip = widget.strip;
+    final hole = _way == null ? strip?.hole : null;
+    final active = widget.active;
+    // The same widgets with and without the strip, so that the pages stay.
+    return Column(
+      children: [
+        SizedBox(
+          height: strip?.height ?? 0,
+          child: hole == null || active == null
+              ? null
+              : ListenableBuilder(
+                  listenable: _bars,
+                  builder: (context, _) =>
+                      _bars.of(active.key) ?? const SizedBox.shrink(),
+                ),
+        ),
+        Expanded(
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: true,
+            child: SessionBarPlace(
+              bars: hole == null ? null : _bars,
+              hole: hole,
+              child: _places(),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _places() => LayoutBuilder(
     builder: (context, constraints) {
       final layout = _layout = WorkspaceSplitLayout(
         area: constraints.biggest,

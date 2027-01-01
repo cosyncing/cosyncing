@@ -55,6 +55,7 @@ import 'package:cosyncing_client/src/features/sessions/detail/session_telemetry.
 import 'package:cosyncing_client/src/features/sessions/detail/token_count_format.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_tab_strip.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_bar_place.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_freshness.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
@@ -260,6 +261,13 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
   late final TextEditingController _commandArgsController;
   late final FocusNode _promptFocusNode;
   final _transcriptKey = GlobalKey<_TranscriptSurfaceState>();
+
+  /// Whether the reader is on the way down through the conversation.
+  final ValueNotifier<bool> _readingDown = ValueNotifier(false);
+
+  /// Where the bar was put last, when it stands outside this page.
+  SessionBars? _bars;
+  String get _barKey => '${_key.tool}/${_key.sessionId}';
   final _transcriptFocusNode = FocusNode(
     debugLabel: 'session-detail-transcript',
     canRequestFocus: false,
@@ -680,6 +688,8 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
 
   @override
   void dispose() {
+    _readingDown.dispose();
+    _bars?.remove(_barKey);
     final binding = _sidePanelBinding;
     final sideContainer = _providerContainer;
     if (binding != null && sideContainer != null) {
@@ -2931,6 +2941,66 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                 .read(toolVisibilityControllerProvider.notifier)
                 .setOverride(toolPreferenceKey, value),
     );
+    final barPlace = SessionBarPlace.of(context);
+    final topStrip = _SessionTopStrip(
+      title: visibleTitle,
+      status: info?.status,
+      contextLabel: contextLabel,
+      onInformation: () =>
+          WindowSizeClass.of(context) == WindowSizeClass.compact
+          ? openSheet(viewMenu, details: true)
+          : showInformation(),
+      onParent: parent == null
+          ? null
+          : () async {
+              final parentRef = SessionRef.fromSession(parent);
+              ref.read(openSessionsControllerProvider.notifier).open(parentRef);
+              if (!context.mounted) return;
+              context.go(
+                sessionDetailLocation(
+                  tool: parent.tool,
+                  sessionId: parent.id,
+                ),
+              );
+            },
+      control: control,
+      freshness: detailFreshness,
+      restoringDrive:
+          state.driveRestorePhase == SessionDriveRestorePhase.restoring,
+      // In the chat the same figure stands above the message box.
+      badgeLabel: readingFile || isSubView ? progressBadge : null,
+      onStatusTap: () => _selectView(_SessionDetailView.status),
+      viewLabel: readingFile
+          ? sidePaneLabel(fileState!.activeFor(_key)!, l10n)
+          : isSubView
+          ? _viewLabel(l10n, _view)
+          : null,
+      onBack: isSubView ? back : null,
+      onPopRoute: _popRouteCallback(),
+      hole: barPlace?.hole,
+      onFind: findInSession,
+      onChanges: () => _selectView(_SessionDetailView.changes),
+      files: SessionFilesButton(
+        session: _key,
+        documents: narrowFiles,
+        reading: readingFile,
+        onRead: () =>
+            ref
+                    .read(
+                      compactFileSelectedProvider(_key).notifier,
+                    )
+                    .state =
+                true,
+        onBrowse: () => _selectView(_SessionDetailView.files),
+      ),
+      menu: viewMenu,
+    );
+    if (barPlace?.bars case final bars?) {
+      _bars = bars;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) bars.put(_barKey, topStrip);
+      });
+    }
     Widget buildBody() => AppCallbackShortcuts(
       bindings: {
         if (findInSession != null)
@@ -2968,67 +3038,28 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                         .reorder(from, to),
                     onCloseSelected: _closeSessionFromShortcut,
                   ),
-                if (!(showSinglePaneSessionStrip &&
-                    openSessions != null &&
-                    !isSubView &&
-                    MediaQuery.sizeOf(context).width < 600 &&
-                    MediaQuery.sizeOf(context).height -
-                            MediaQuery.viewInsetsOf(context).bottom <=
-                        520))
-                  _SessionTopStrip(
-                    title: visibleTitle,
-                    status: info?.status,
-                    contextLabel: contextLabel,
-                    onInformation: () =>
-                        WindowSizeClass.of(context) == WindowSizeClass.compact
-                        ? openSheet(viewMenu, details: true)
-                        : showInformation(),
-                    onParent: parent == null
-                        ? null
-                        : () async {
-                            final parentRef = SessionRef.fromSession(parent);
-                            ref
-                                .read(openSessionsControllerProvider.notifier)
-                                .open(parentRef);
-                            if (!context.mounted) return;
-                            context.go(
-                              sessionDetailLocation(
-                                tool: parent.tool,
-                                sessionId: parent.id,
-                              ),
-                            );
-                          },
-                    control: control,
-                    freshness: detailFreshness,
-                    restoringDrive:
-                        state.driveRestorePhase ==
-                        SessionDriveRestorePhase.restoring,
-                    // In the chat the same figure stands above the message box.
-                    badgeLabel: readingFile || isSubView ? progressBadge : null,
-                    onStatusTap: () => _selectView(_SessionDetailView.status),
-                    viewLabel: readingFile
-                        ? sidePaneLabel(fileState!.activeFor(_key)!, l10n)
-                        : isSubView
-                        ? _viewLabel(l10n, _view)
-                        : null,
-                    onBack: isSubView ? back : null,
-                    onPopRoute: _popRouteCallback(),
-                    onFind: findInSession,
-                    onChanges: () => _selectView(_SessionDetailView.changes),
-                    files: SessionFilesButton(
-                      session: _key,
-                      documents: narrowFiles,
-                      reading: readingFile,
-                      onRead: () =>
-                          ref
-                                  .read(
-                                    compactFileSelectedProvider(_key).notifier,
-                                  )
-                                  .state =
-                              true,
-                      onBrowse: () => _selectView(_SessionDetailView.files),
+                // Beside a camera hole the bar stands above the tabs.
+                if (barPlace == null &&
+                    !(showSinglePaneSessionStrip &&
+                        openSessions != null &&
+                        !isSubView &&
+                        MediaQuery.sizeOf(context).width < 600 &&
+                        MediaQuery.sizeOf(context).height -
+                                MediaQuery.viewInsetsOf(context).bottom <=
+                            520))
+                  ValueListenableBuilder(
+                    valueListenable: _readingDown,
+                    builder: (context, readingDown, child) => _SlidingRow(
+                      // A screen reader has no way to pull it back.
+                      away:
+                          readingDown &&
+                          !isSubView &&
+                          WindowSizeClass.of(context) ==
+                              WindowSizeClass.compact &&
+                          !MediaQuery.accessibleNavigationOf(context),
+                      child: child!,
                     ),
-                    menu: viewMenu,
+                    child: topStrip,
                   ),
                 if (toolPreferences?.saveFailed ?? false)
                   TextButton(
@@ -3118,6 +3149,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                                 promptFocusNode: _promptFocusNode,
                                 transcriptFocusNode: _transcriptFocusNode,
                                 transcriptKey: _transcriptKey,
+                                readingDown: _readingDown,
                                 stagedAttachments: state.stagedAttachments,
                                 archivedLiveState: archivedLiveState,
                                 onArchiveLiveState: _archiveLiveStateItems,

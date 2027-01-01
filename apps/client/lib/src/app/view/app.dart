@@ -41,6 +41,7 @@ import 'package:cosyncing_client/src/features/settings/controller/theme_controll
 import 'package:cosyncing_client/src/features/settings/controller/ui_scale_controller.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:cosyncing_client/src/platform/android/android_background_connection.dart';
+import 'package:cosyncing_client/src/platform/android/android_full_screen.dart';
 import 'package:cosyncing_client/src/platform/desktop/desktop_keep_running.dart';
 import 'package:cosyncing_client/src/platform/startup/browser_close_protection.dart';
 import 'package:cosyncing_client/src/platform/startup/startup_shell.dart';
@@ -157,6 +158,7 @@ class _AppState extends ConsumerState<App> {
       ..watch(attentionPermissionGrantRuntimeProvider)
       ..watch(desktopKeepRunningRuntimeProvider)
       ..watch(androidBackgroundConnectionRuntimeProvider)
+      ..watch(androidFullScreenRuntimeProvider)
       ..watch(attentionRemoteWakeRuntimeProvider)
       ..watch(attentionWebPushRuntimeProvider)
       ..watch(attentionMutationDrainRuntimeProvider)

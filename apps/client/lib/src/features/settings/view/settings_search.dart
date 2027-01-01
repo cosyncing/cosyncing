@@ -1,6 +1,7 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/platform/android/android_background_connection.dart';
+import 'package:cosyncing_client/src/platform/android/android_full_screen.dart';
 import 'package:cosyncing_client/src/platform/desktop/desktop_keep_running.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -84,6 +85,8 @@ List<SettingsPlace> _places(AppLocalizations l10n) {
     at(display, l10n.densityLabel),
     // Findable by its name in every language, for whoever cannot read this one.
     at(display, l10n.languageLabel, 'Language 语言 言語 언어 Idioma'),
+    if (androidFullScreenSupported)
+      at(display, l10n.fullScreenLabel, l10n.fullScreenHint),
     at(display, l10n.settingsEnhancementMessageText),
     at(display, l10n.settingsEnhancementMessageSpacing),
     at(

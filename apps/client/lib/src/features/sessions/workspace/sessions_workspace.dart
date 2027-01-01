@@ -13,6 +13,7 @@ import 'package:cosyncing_client/src/features/sessions/list/new_session_controll
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_split.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_tab_strip.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_bar_place.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_place_menu.dart';
@@ -35,6 +36,7 @@ import 'package:cosyncing_client/src/features/sessions/workspace/workspace_split
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_split_sash.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_tab_actions.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_tab_selection.dart';
+import 'package:cosyncing_client/src/platform/android/android_full_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -440,12 +442,21 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
                   },
                 );
         }
+        final strip =
+            WindowSizeClass.of(context) == WindowSizeClass.compact &&
+                androidFullScreenSupported &&
+                (ref.watch(androidFullScreenControllerProvider).valueOrNull ??
+                    false)
+            ? cameraStripOf(context)
+            : null;
         return SidePaneScope(
           available: sideAvailable && !two,
           expand: _expandFilePane,
           child: Material(
             color: tokens.sidebar,
             child: SafeArea(
+              // The strip beside a camera hole is not lost: see the places.
+              top: strip == null,
               child: Row(
                 children: [
                   Expanded(
@@ -458,6 +469,7 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
                         source: activeSource,
                         room: room,
                         drawerLayout: drawerLayout,
+                        strip: strip,
                         onOpenRoster: drawerLayout ? frame?.openDrawer : null,
                         showLiveStatus:
                             listState.cachedRoster == null &&
