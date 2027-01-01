@@ -50,7 +50,24 @@ export type CodexProviderResolution = {
 export type CodexProviderLookupOptions = {
   /** Defaults to `$CODEX_HOME` (or `~/.codex`), read per call so a fixture home is testable. */
   codexHome?: string;
+  /** Settings already read in this pass. Without it every lookup reads the files again. */
+  files?: CodexConfigFiles;
 };
+
+/**
+ * The settings files as one pass over many sessions found them, by path.
+ *
+ * A lookup visits the base config, every overlay and some catalogs. Listing thousands of sessions
+ * read and parsed all of them once per session, in one piece, and that took longer than everything
+ * else in the pass. Use a new one for each pass: nothing here notices that a file changed.
+ */
+export type CodexConfigFiles = Map<string, unknown>;
+
+function once<T>(files: CodexConfigFiles | undefined, key: string, read: () => T): T {
+  if (!files) return read();
+  if (!files.has(key)) files.set(key, read());
+  return files.get(key) as T;
+}
 
 /** Real profile overlays are a few KB. The cap keeps a stray large file from being read per attach. */
 const MAX_CONFIG_BYTES = 4 * 1024 * 1024;
@@ -77,7 +94,7 @@ export function codexHomeDir(env: Record<string, string | undefined> = process.e
 
 export function codexDefaultProvider(options: CodexProviderLookupOptions = {}): string {
   const home = options.codexHome?.trim() || codexHomeDir();
-  return stringField(parseTomlFile(join(home, BASE_CONFIG))?.model_provider) ?? 'openai';
+  return stringField(parseTomlFile(join(home, BASE_CONFIG), options.files)?.model_provider) ?? 'openai';
 }
 
 /**
@@ -93,11 +110,11 @@ export function resolveCodexModelProvider(
   if (!provider) return undefined;
   const home = options.codexHome?.trim() || codexHomeDir();
 
-  const baseDefinition = providerTable(parseTomlFile(join(home, BASE_CONFIG)), provider);
+  const baseDefinition = providerTable(parseTomlFile(join(home, BASE_CONFIG), options.files), provider);
   if (baseDefinition) return { name: provider, definition: baseDefinition, source: 'base', file: BASE_CONFIG };
 
-  for (const file of profileFiles(home)) {
-    const definition = providerTable(parseTomlFile(join(home, file)), provider);
+  for (const file of profileFiles(home, options.files)) {
+    const definition = providerTable(parseTomlFile(join(home, file), options.files), provider);
     if (definition) return { name: provider, definition, source: 'profile', file };
   }
   return undefined;
@@ -165,21 +182,22 @@ export function resolveCodexProfile(
   const provider = providerID?.trim();
   if (!provider) return undefined;
   const home = options.codexHome?.trim() || codexHomeDir();
-  const base = parseTomlFile(join(home, BASE_CONFIG)) ?? {};
+  const files = options.files;
+  const base = parseTomlFile(join(home, BASE_CONFIG), files) ?? {};
   const preferred = preferredProfile?.trim();
   const candidates: Array<
     CodexProfileResolution & { exactDefault: boolean; catalogMatch: boolean }
   > = [];
-  for (const file of profileFiles(home)) {
-    const overlay = parseTomlFile(join(home, file));
+  for (const file of profileFiles(home, files)) {
+    const overlay = parseTomlFile(join(home, file), files);
     if (!overlay) continue;
     const name = file.slice(0, -PROFILE_SUFFIX.length);
     const effectiveProvider = stringField(overlay.model_provider) ?? stringField(base.model_provider) ?? 'openai';
     if (effectiveProvider !== provider) continue;
     const configuredModel = stringField(overlay.model) ?? stringField(base.model);
-    const catalogPath = profileCatalogPathFrom(home, name, overlay, base).path;
+    const catalogPath = profileCatalogPathFrom(home, name, overlay, base, files).path;
     const exactDefault = !!modelID && configuredModel === modelID;
-    const catalogMatch = !!modelID && !!catalogPath && catalogHasModel(catalogPath, modelID);
+    const catalogMatch = !!modelID && !!catalogPath && catalogHasModel(catalogPath, modelID, files);
     if (preferred && name !== preferred) continue;
     if (!modelID || exactDefault || catalogMatch) {
       candidates.push({
@@ -332,7 +350,11 @@ function reviewerOverride(value: unknown): string | undefined {
 }
 
 /** Overlay files only: `config.toml` is 11 chars and cannot end with the 12-char profile suffix. */
-function profileFiles(home: string): string[] {
+function profileFiles(home: string, files?: CodexConfigFiles): string[] {
+  return once(files, `profiles:${home}`, () => readProfileFiles(home));
+}
+
+function readProfileFiles(home: string): string[] {
   let entries: string[];
   try {
     entries = readdirSync(home, { withFileTypes: true })
@@ -348,7 +370,11 @@ function profileFiles(home: string): string[] {
  * A malformed or oversized file yields `undefined`, never a partial table: half a provider
  * definition on the wire is worse than an honest Observe row.
  */
-function parseTomlFile(path: string): Record<string, unknown> | undefined {
+function parseTomlFile(path: string, files?: CodexConfigFiles): Record<string, unknown> | undefined {
+  return once(files, `toml:${path}`, () => readTomlFile(path));
+}
+
+function readTomlFile(path: string): Record<string, unknown> | undefined {
   const toml = (globalThis as { Bun?: { TOML?: { parse(text: string): unknown } } }).Bun?.TOML;
   if (!toml) return undefined; // non-Bun runtime: degrade to "provider not resolvable"
   let text: string;
@@ -392,11 +418,12 @@ function profileCatalogPathFrom(
   profile: string,
   overlay: Record<string, unknown>,
   base: Record<string, unknown>,
+  files?: CodexConfigFiles,
 ): { path?: string; profileSpecific: boolean } {
   const explicit = catalogPathFrom(home, overlay);
   if (explicit) return { path: explicit, profileSpecific: true };
   const conventional = resolve(home, 'model-catalogs', `${profile}.json`);
-  if (readJsonModels(conventional).length) {
+  if (readJsonModels(conventional, files).length) {
     return { path: conventional, profileSpecific: true };
   }
   return { path: catalogPathFrom(home, base), profileSpecific: false };
@@ -417,7 +444,11 @@ function readJsonObject(path: string): Record<string, unknown> | undefined {
   return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
 }
 
-function readJsonModels(path: string): unknown[] {
+function readJsonModels(path: string, files?: CodexConfigFiles): unknown[] {
+  return once(files, `models:${path}`, () => parseJsonModels(path));
+}
+
+function parseJsonModels(path: string): unknown[] {
   const parsed = readJsonFile(path);
   const models: unknown[] = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.models) ? parsed.models : [];
   return models.slice(0, MAX_CATALOG_MODELS);
@@ -429,8 +460,8 @@ function catalogModelID(value: unknown): string | undefined {
   return stringField(row.model) ?? stringField(row.id) ?? stringField(row.slug);
 }
 
-function catalogHasModel(path: string, modelID: string): boolean {
-  return readJsonModels(path).some((entry) => catalogModelID(entry) === modelID);
+function catalogHasModel(path: string, modelID: string, files?: CodexConfigFiles): boolean {
+  return readJsonModels(path, files).some((entry) => catalogModelID(entry) === modelID);
 }
 
 function providerTable(config: Record<string, unknown> | undefined, name: string): CodexProviderDefinition | undefined {

@@ -135,9 +135,10 @@ export interface CompactHistoryAttach {
    */
   endCursor?: string;
   hasEarlier: boolean;
-  /** Latest text lengths the client holds after this attach. A reset contains
-   * only identities present in [messages]; an incremental attach also includes
-   * its cursor-acknowledged prefix. */
+  /** Latest text lengths the client holds or can page to after this attach.
+   * An incremental attach includes its cursor-acknowledged prefix, and a frame
+   * with an [olderCursor] the rows before it. A reset without one contains only
+   * identities present in [messages]. */
   deliveredText: ReadonlyMap<string, number>;
 }
 
@@ -1483,9 +1484,10 @@ export class IndexedHistoryPageCache {
           }
         : {}),
       hasEarlier: Boolean(truncated),
-      deliveredText: reset
-        ? deliveredTextFrom(messages)
-        : new Map(this.overlap.map(({ key, length }) => [key, length])),
+      // A capped frame names where its older rows begin, so a text saved before it is a page away.
+      // Without those a session opened in the middle of a long turn got every text the turn had
+      // written so far a second time, behind its newest rows.
+      deliveredText: new Map(this.overlap.map(({ key, length }) => [key, length])),
     };
   }
 }

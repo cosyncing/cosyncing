@@ -233,6 +233,18 @@ try {
   const candidate108 = scan.candidates.find((c) => c.pid === 108);
   check('candidate list preserves exact threadIds and cwd/start fields', candidate101?.proof === 'shared' && candidate105?.threadIds?.[0] === UUID_C && candidate108?.cwd === workDir);
   check('non-interactive app-server helpers are excluded from attribution', !scan.attributed.has(UUID_C));
+
+  // The uptime has two decimals and is read a moment after the clock, so the start time worked out
+  // anew wobbled by some ms. Each check then took unchanged terminals for new ones.
+  const startsAt = (uptimeSec: string, nowMs: number): unknown[] => {
+    writeFileSync(join(procRoot, 'uptime'), `${uptimeSec} 20000.00\n`);
+    resetCodexTuiPresenceCache();
+    return scanCodexRemoteTuis(SOCK, procRoot, nowMs, { socketProbe: socketProbe(PROBE_POST_DAEMON) }).candidates.map((c) => c.startedAtMs);
+  };
+  const starts = scan.candidates.map((c) => c.startedAtMs);
+  check('an unchanged terminal keeps its start time in the next scan', JSON.stringify(startsAt(`${bootUptimeSec + 2}.51`, baseNow + 2_503)) === JSON.stringify(starts));
+  check('a clock that was set moves it', startsAt(`${bootUptimeSec}.00`, baseNow + 3_600_000)[0] === (starts[0] as number) + 3_600_000);
+  startsAt(`${bootUptimeSec}.00`, baseNow);
   check('post-daemon plain `codex` is unattributed-shared candidate', scan.unattributed.length === 1 && scan.unattributed[0]!.cwd === workDir);
   check('private-vs-unknown separation: non-matching socket resume-only process is unknown', scan.unknownThreadIds.has(UUID_F) && !scan.privateThreadIds.has(UUID_F));
   check('unknown-only candidates stay in unknown thread-id bucket', scan.unknownThreadIds.has(UUID_F) && scan.unknownUnattributed.length === 0);

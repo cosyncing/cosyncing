@@ -194,16 +194,15 @@ describe('a Pi session through one broker', () => {
       const frame = joiner.ofKind('history')[0]!;
       expect(frame.truncated).toEqual({ shown: 1, total: keys.length - 1 });
       expect(frame.messages.map((message: any) => message.key)).toEqual([keys[2]]);
-      // A block capped out of the frame is still live text nothing else delivers: it arrives once.
-      expect(copiesOf(joiner, keys[0]!).map((copy) => copy.text)).toEqual(['Block 1.']);
+      // A saved block capped out of the frame is a page away: sent here, it would stand behind newer rows.
+      expect(copiesOf(joiner, keys[0]!)).toEqual([]);
       // The block the frame carried is not restated; the held block arrives once, still final.
       expect(copiesOf(joiner, keys[2]!).map((copy) => copy.final)).toEqual([true]);
       expect(copiesOf(joiner, keys[3]!).map((copy) => copy.final)).toEqual([true]);
 
       const page = await ask(joiner, { kind: 'history-page', cursor: frame.olderCursor, limit: 10 });
       expect(page.messages.map((message: any) => message.key)).toEqual(keys.slice(0, 2));
-      // The paged copy of the live-delivered block fills in under the same identity: one row.
-      expect(copiesOf(joiner, keys[0]!).map((copy) => copy.text)).toEqual(['Block 1.', 'Block 1.']);
+      expect(copiesOf(joiner, keys[0]!).map((copy) => copy.text)).toEqual(['Block 1.']);
       expect(transcriptKeys(joiner)).toEqual(expect.arrayContaining(keys.map((key) => `model-output:${key}`)));
       expect(transcriptKeys(joiner).filter((key) => key.startsWith('model-output:pi:cap:'))).toHaveLength(4);
     });

@@ -38,6 +38,17 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- With many Codex sessions on a computer, opening any session could take many seconds
+  or time out. While a Codex terminal was open, the server worked out every Codex
+  session again every 2.5 seconds, although nothing had changed, and answered nobody
+  meanwhile: with 5,400 sessions for more than a second each time. An unchanged
+  terminal no longer causes that, and the work itself reads far less and lets other
+  requests through.
+- Opening a session again in the middle of a long turn could show things in the wrong
+  order. A message of yours could stand below the agent's later work, when the
+  connection had dropped before it was confirmed in the conversation. Texts the agent
+  had written earlier in the same turn could also come a second time behind its newest
+  steps. Both now keep their place; what lies further back loads as you scroll up.
 - On a Mac, the desktop app asks for your login password one last time after the
   update to this version. Later updates keep your sign-ins without a question, and a
   new installation never asks. Going back to 0.18.0 or earlier means signing in again.

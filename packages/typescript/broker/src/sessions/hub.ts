@@ -1687,6 +1687,7 @@ export class ManagedConn {
       derived: AgentMessage[];
       persistedAfterBaseline: AgentMessage[];
       reachableBehindFrame: AgentMessage[];
+      pagedText: ReadonlyMap<string, number>;
     } | null = null;
     try {
       if (this.conn.openHistorySnapshot) {
@@ -1710,7 +1711,9 @@ export class ManagedConn {
         }
         this.observeHistory([...attached.messages, ...attached.derivedMessages]);
         this.ring.length = 0; this.ringBytes = 0; this.historyEpoch += 1;
-        sent = { frame: attached.messages, derived: attached.derivedMessages, persistedAfterBaseline: [], reachableBehindFrame: [] };
+        sent = { frame: attached.messages, derived: attached.derivedMessages, persistedAfterBaseline: [], reachableBehindFrame: [],
+          pagedText: attached.olderCursor && [...this.clients].every((client) => client.historyPagingRefused?.() !== true)
+            ? attached.deliveredText : new Map() };
         for (const client of this.clients) {
           client({ kind: 'history', messages: attached.messages, reset: true, cursor: attached.cursor,
             ...(attached.truncated ? { truncated: attached.truncated } : {}),
@@ -1839,7 +1842,14 @@ export class ManagedConn {
       this.ring.length = 0; // fresh baseline so a late joiner doesn't replay pre-revert live frames
       this.ringBytes = 0;
       this.historyEpoch += 1;
-      sent = { frame: delta.messages, derived, persistedAfterBaseline, reachableBehindFrame };
+      const pagedText = new Map<string, number>();
+      if (olderBoundaryPagesForAll && delta.olderBoundary !== undefined) {
+        for (const message of durable.slice(0, delta.olderBoundary)) {
+          const key = liveOverlapKey(message);
+          if (key) pagedText.set(key, Math.max(pagedText.get(key) ?? 0, liveOverlapTextLength(message)));
+        }
+      }
+      sent = { frame: delta.messages, derived, persistedAfterBaseline, reachableBehindFrame, pagedText };
       for (const c of this.clients) {
         c({
           kind: 'history',
@@ -1887,6 +1897,7 @@ export class ManagedConn {
           sent.derived,
           sent.persistedAfterBaseline,
           sent.reachableBehindFrame,
+          sent.pagedText,
         );
       } else {
         for (const message of raced ?? []) this.recordLiveBeyondResyncBaseline(message);
@@ -1926,6 +1937,8 @@ export class ManagedConn {
     derived: AgentMessage[],
     persistedAfterBaseline: AgentMessage[],
     reachableBehindFrame: AgentMessage[] = [],
+    /** Saved text lengths an older page serves: repeating one would put it behind newer rows. */
+    pagedText: ReadonlyMap<string, number> = new Map(),
   ): void {
     const deliveredText = new Map<string, string>();
     const deliveredFinal = new Set<string>();
@@ -2049,8 +2062,8 @@ export class ManagedConn {
       const key = liveOverlapKey(m);
       if (key !== undefined) {
         if (handledStream.has(key)) continue;
-        const delivered = deliveredText.get(key);
-        if (delivered !== undefined && liveOverlapTextLength(m) <= delivered.length) continue;
+        const delivered = deliveredText.get(key)?.length ?? pagedText.get(key);
+        if (delivered !== undefined && liveOverlapTextLength(m) <= delivered) continue;
       }
       this.broadcastLive(m);
     }

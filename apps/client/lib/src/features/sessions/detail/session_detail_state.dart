@@ -2960,6 +2960,8 @@ final class SessionOptimisticPrompt {
     this.deliveredMessageKey,
     this.queuedMessageKey,
     this.priorRun,
+    this.accepted = false,
+    this.beforeWindow = false,
   });
 
   /// A queue observed from another seat borrows only the position logic.
@@ -2973,7 +2975,9 @@ final class SessionOptimisticPrompt {
        sentAt = 0,
        queued = true,
        queuedMessageKey = key,
-       deliveredMessageKey = null;
+       deliveredMessageKey = null,
+       accepted = false,
+       beforeWindow = false;
 
   /// Durable outbox correlation id. Empty for a queue observed remotely.
   final String clientMessageId;
@@ -3010,6 +3014,54 @@ final class SessionOptimisticPrompt {
   /// Work this queued prompt is waiting behind.
   final SessionPromptRun? priorRun;
 
+  /// Whether the broker confirmed that it has this send.
+  final bool accepted;
+
+  /// Whether a replay that starts after this send's boundary left it out.
+  ///
+  /// A send made while nothing ran is the next row after its boundary, so its
+  /// place is then among the older rows, not at the end.
+  final bool beforeWindow;
+
+  /// Whether the row belongs to rows that are not loaded.
+  bool get isOutOfWindow => accepted && beforeWindow;
+
+  /// Records the broker's receipt. A send it takes only now ([again] is
+  /// false) opens its turn now, whatever an earlier replay left out.
+  SessionOptimisticPrompt acceptedByBroker({required bool again}) => _with(
+    accepted: true,
+    beforeWindow: beforeWindow && (again || accepted),
+  );
+
+  SessionOptimisticPrompt _with({bool? accepted, bool? beforeWindow}) =>
+      SessionOptimisticPrompt(
+        clientMessageId: clientMessageId,
+        text: text,
+        sentAt: sentAt,
+        queued: queued,
+        anchorMessageKey: anchorMessageKey,
+        deliveredMessageKey: deliveredMessageKey,
+        queuedMessageKey: queuedMessageKey,
+        priorRun: priorRun,
+        accepted: accepted ?? this.accepted,
+        beforeWindow: beforeWindow ?? this.beforeWindow,
+      );
+
+  /// Notes whether a replay of [rows] starts after this send's boundary.
+  SessionOptimisticPrompt replayedWith(
+    List<AgentMessage> rows, {
+    required bool hasEarlier,
+  }) {
+    final anchor = anchorMessageKey;
+    if (!isLocal || isDelivered || queued || anchor == null) return this;
+    if (beforeWindow || !hasEarlier || !rows.any(_promptContent)) return this;
+    return rows.any(
+          (row) => _promptContent(row) && _promptPositionKey(row) == anchor,
+        )
+        ? this
+        : _with(beforeWindow: true);
+  }
+
   /// The one canonical row occupying this send's slot, if present.
   String? get echoKey => deliveredMessageKey ?? queuedMessageKey;
 
@@ -3037,6 +3089,8 @@ final class SessionOptimisticPrompt {
     deliveredMessageKey: deliveredMessageKey,
     queuedMessageKey: queuedMessageKey,
     priorRun: clearRun ? null : run ?? priorRun,
+    accepted: accepted,
+    beforeWindow: beforeWindow,
   );
 
   /// An unstamped replay cannot claim a pending row on the earlier side
@@ -3075,6 +3129,7 @@ final class SessionOptimisticPrompt {
     priorRun:
         priorRun ??
         (waiting && runningKey != null ? SessionPromptRun(runningKey) : null),
+    accepted: accepted,
   );
 
   /// Creates the canonical renderer input without leaking transport concerns
