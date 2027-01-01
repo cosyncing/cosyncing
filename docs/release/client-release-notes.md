@@ -18,6 +18,12 @@ for files outside the project. The broker contract moves to revision 37. Version
 the app and the server. The minimum client revision stays at 17 and the bundled Bun
 runtime at 1.4.3.
 
+On a Mac, macOS asks for your login password when the updated desktop app starts for
+the first time, before its window opens. The app is not signed with an Apple
+certificate, so macOS takes each version for a new program. Choose **Always Allow** to
+let it read the sign-ins it saved. If you choose **Deny**, the app opens without them
+and asks again at its next start.
+
 ## What's changed since 0.17.0
 
 - **A new look for the phone and browser apps**, close to the desktop app's.
