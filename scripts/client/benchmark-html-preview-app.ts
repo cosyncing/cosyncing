@@ -79,7 +79,13 @@ async function rendered(page: Page, mode: 'baseline' | 'candidate') {
 }
 async function view(page: Page, name: string) {
   await page.getByRole('button', { name: 'Views and display options', exact: true }).click();
-  await page.getByRole('menuitem', { name, exact: true }).click();
+  if ((page.viewportSize()?.width ?? 1440) >= 600) {
+    await page.getByRole('menuitem', { name, exact: true }).click();
+    return;
+  }
+  // On a phone the views are tiles of the session's sheet, over everything else.
+  await page.getByRole('switch', { name: 'Hide tool calls', exact: true }).waitFor();
+  await page.getByRole('button', { name, exact: true }).last().click();
 }
 async function openPreview(page: Page, interactive: boolean) {
   const start = performance.now();

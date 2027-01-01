@@ -101,7 +101,13 @@ const sessionTab = (page: Page, title: string): Locator => page.locator(`[role="
 
 async function openView(page: Page, view: 'Chat' | 'Files'): Promise<void> {
   await page.getByRole('button', { name: 'Views and display options', exact: true }).click();
-  await page.getByRole('menuitem', { name: view, exact: true }).click();
+  if ((page.viewportSize()?.width ?? 1440) >= 600) {
+    await page.getByRole('menuitem', { name: view, exact: true }).click();
+    return;
+  }
+  // On a phone the views are tiles of the session's sheet, over everything else.
+  await page.getByRole('switch', { name: 'Hide tool calls', exact: true }).waitFor();
+  await page.getByRole('button', { name: view, exact: true }).last().click();
 }
 
 /**
