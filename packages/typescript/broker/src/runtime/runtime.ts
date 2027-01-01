@@ -9537,14 +9537,17 @@ server = Bun.serve<WsData>({
         // The map has to represent what the CLIENT holds after this attach, which is not the same
         // thing on both delta shapes. On `reset` it holds exactly what was sent, so reconciling
         // against the raw history would suppress an in-flight block that a small `initialHistory`
-        // capped out of the frame — nothing else delivers it, so it would be lost. On a cursor
+        // capped out of the frame. Nothing else delivers it unless older pages are served: then
+        // the saved rows before the frame are a page away, and sending them again would put them
+        // behind newer rows. On a cursor
         // reconnect (`reset: false`) the frame carries only the tail, but the client already holds the
         // prefix its cursor acknowledges; leaving that prefix out replays the whole live snapshot
         // unreconciled, restating a delivered final without its `final` marker.
+        const olderRowsPage = olderCursor !== undefined && delta.endCursor !== undefined;
         const deliveredText = new Map<string, number>(
           compactDeliveredText ?? [],
         );
-        for (const m of [...(delta.reset ? [] : durableHistory), ...delta.messages, ...derivedHistory]) {
+        for (const m of [...(delta.reset && !olderRowsPage ? [] : durableHistory), ...delta.messages, ...derivedHistory]) {
           const key = liveOverlapKey(m);
           if (key) deliveredText.set(key, Math.max(deliveredText.get(key) ?? 0, liveOverlapTextLength(m)));
         }

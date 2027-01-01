@@ -420,6 +420,26 @@ test('A non-clearing resync (owner refresh) restores the in-flight buffer and pe
   );
 });
 
+test('Text an older page serves is not replayed behind a capped frame.', async () => {
+  for (const pagingRefused of [false, true]) {
+    const { managed, frames, emit, historyQueue } = harness({ identity: SOURCE, pagingRefused: [pagingRefused] });
+    emit({ type: 'model-output', key: 'early', text: 'early text' } as AgentMessage);
+    emit({ type: 'model-output', key: 'open', text: 'still growing' } as AgentMessage);
+    historyQueue.push(async () => [
+      row('early', 'early text'),
+      row('open', 'still'),
+      ...Array.from({ length: 600 }, (_, index) => row(`later-${index}`, `later ${index}`)),
+    ]);
+    managed.refreshAttachedClients();
+    await flush();
+    const historyAt = frames.findIndex((frame) => frame.kind === 'history');
+    expect(frames[historyAt].olderCursor).toBeString();
+    const replayed = frames.slice(historyAt + 1).filter((frame) => frame.kind === 'message').map((frame) => frame.message.key);
+    // A subscriber without older pages would lose the text, and one that grew past its saved copy is newer.
+    expect(replayed).toEqual(pagingRefused ? ['early', 'open'] : ['open']);
+  }
+});
+
 test('A resync frame is bounded by the client\'s decoded estimate, not only by count.', async () => {
   const { frames, emit, historyQueue } = harness();
   const wide = Array.from({ length: 80 }, (_, i) => row(`w${i}`, 'z'.repeat(40_000)));

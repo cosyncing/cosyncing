@@ -76,6 +76,24 @@ extension _SessionDetailStateHelpers on SessionDetailController {
                 event.messages.any((row) => row.userMessageQueued)))) {
       return (prompts: current, clientKeys: currentClientKeys);
     }
+    if (event case AckWireEvent(
+      ackKind: 'client-message',
+      :final clientMessageId?,
+      pending: false,
+      :final duplicate,
+    )) {
+      return (
+        prompts: [
+          for (final prompt in current)
+            if (prompt.clientMessageId != clientMessageId)
+              prompt
+            else if (prompt.acceptedByBroker(again: duplicate) case final held
+                when !held.isOutOfWindow)
+              held,
+        ],
+        clientKeys: currentClientKeys,
+      );
+    }
     // Copy-on-write recorder for legacy (unstamped) deliveries, bounded and
     // insertion-ordered so display identity survives holder retirement.
     Map<String, String>? updatedKeys;
@@ -223,7 +241,9 @@ extension _SessionDetailStateHelpers on SessionDetailController {
         );
         bool keep(SessionOptimisticPrompt prompt) {
           final present = replayKeys.contains(prompt.echoKey);
-          if (!prompt.isDelivered) return prompt.isLocal || present;
+          if (!prompt.isDelivered) {
+            return (prompt.isLocal && !prompt.isOutOfWindow) || present;
+          }
           return present &&
               openKey != null &&
               prompt.awaitingTurnEnd &&
@@ -232,7 +252,12 @@ extension _SessionDetailStateHelpers on SessionDetailController {
 
         return (
           prompts: List.unmodifiable([
-            for (final prompt in reconciled)
+            for (final prompt in reconciled.map(
+              (prompt) => prompt.replayedWith(
+                messages,
+                hasEarlier: event.hasEarlier || event.olderCursor != null,
+              ),
+            ))
               if (keep(prompt)) prompt.reAnchoredTo(tailKey),
           ]),
           clientKeys: {
