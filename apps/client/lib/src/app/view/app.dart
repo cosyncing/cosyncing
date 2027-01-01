@@ -401,6 +401,10 @@ class _AppRootOverlayState extends State<_AppRootOverlay> {
     _entry.markNeedsBuild();
   }
 
+  bool _hasRoomToOffer(BuildContext context) =>
+      MediaQuery.viewInsetsOf(context).bottom == 0 &&
+      MediaQuery.sizeOf(context).height >= 500;
+
   Widget _buildEntry(BuildContext context) {
     return Consumer(
       builder: (context, ref, _) {
@@ -430,8 +434,13 @@ class _AppRootOverlayState extends State<_AppRootOverlay> {
               ),
             ),
             // Reserve space so the offer cannot intercept composer or media
-            // controls.
-            if (offerNotifications) const NotificationOnboardingBanner(),
+            // controls. It waits while the keyboard or a low window leaves
+            // the page no room to give away.
+            if (offerNotifications && _hasRoomToOffer(context))
+              ColoredBox(
+                color: context.tokens.canvas,
+                child: const NotificationOnboardingBanner(),
+              ),
           ],
         );
       },
