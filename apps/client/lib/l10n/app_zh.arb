@@ -24,6 +24,8 @@
   "textSizeStandard": "标准",
   "textSizeLarge": "大",
   "textSizeExtraLarge": "特大",
+  "fullScreenLabel": "全屏",
+  "fullScreenHint": "隐藏手机的时钟、电量和按键。从屏幕边缘滑动即可显示。",
   "densityLabel": "密度",
   "densityCompact": "紧凑",
   "densityComfortable": "舒适",

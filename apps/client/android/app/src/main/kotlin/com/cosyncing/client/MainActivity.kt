@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.MethodCall
@@ -25,6 +26,7 @@ class MainActivity : FlutterActivity() {
     private val installAction = "com.cosyncing.client.APK_INSTALL_RESULT"
     private val backgroundConnectionChannel = "com.cosyncing.client/background_connection"
     private val updateDownloadChannel = "com.cosyncing.client/update_download"
+    private val fullScreenChannel = "com.cosyncing.client/full_screen"
     private var installReceiver: BroadcastReceiver? = null
     private var restoredFromState = false
 
@@ -154,6 +156,31 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, fullScreenChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "useCutout" -> {
+                        useCutout(call.arguments == true)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /**
+     * Lets a full screen reach the strip beside a camera hole, which Android
+     * otherwise leaves black.
+     */
+    private fun useCutout(use: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = if (use) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+        }
     }
 
     /**

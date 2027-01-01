@@ -250,6 +250,39 @@ void main() {
       );
     }
 
+    featureTest('on a phone the bar slides away on the way down and a small '
+        'pull brings it back', (f) async {
+      final (app, broker) = await openPaging(
+        f,
+        total: 60,
+        viewport: FeatureViewport.phone,
+      );
+      final bar = find.byKey(const Key('session-detail-top-strip'));
+      final shown = f.tester.getRect(transcriptList);
+      bool away() => bar.hitTestable().evaluate().isEmpty;
+      Future<void> pull(double dy) async {
+        await f.tester.drag(transcriptList, Offset(0, dy));
+        await app.settle();
+      }
+
+      expect(away(), isFalse);
+      await pull(600);
+      expect(away(), isFalse);
+      await pull(-200);
+      expect(away(), isTrue);
+      // The conversation has the room, and its other edge stays.
+      final list = f.tester.getRect(transcriptList);
+      expect(list.top, shown.top - 36);
+      expect(list.bottom, shown.bottom);
+
+      // What comes by itself does not count as reading.
+      await pull(40);
+      expect(away(), isFalse);
+      broker.append(markedRow(60));
+      await app.settle();
+      expect(away(), isFalse);
+    });
+
     featureTest('touch jitter cancels once and restores following', (f) async {
       final (app, broker) = await openPaging(
         f,

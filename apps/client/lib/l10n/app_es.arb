@@ -24,6 +24,8 @@
   "textSizeStandard": "Estándar",
   "textSizeLarge": "Grande",
   "textSizeExtraLarge": "Muy grande",
+  "fullScreenLabel": "Pantalla completa",
+  "fullScreenHint": "Oculta la hora, la batería y los botones del teléfono. Desliza desde un borde para verlos.",
   "densityLabel": "Densidad",
   "densityCompact": "Compacta",
   "densityComfortable": "Cómoda",

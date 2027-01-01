@@ -96,6 +96,8 @@
   "@textSizeExtraLarge": {
     "description": "Extra-large text-size option (1.3x)."
   },
+  "fullScreenLabel": "Full screen",
+  "fullScreenHint": "Hides the clock, the battery and the buttons of the phone. Swipe from an edge to see them.",
   "densityLabel": "Density",
   "@densityLabel": {
     "description": "Label for the interface-density selector."

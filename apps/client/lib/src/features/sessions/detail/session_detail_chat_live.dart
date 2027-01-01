@@ -28,6 +28,7 @@ class _ChatPanel extends ConsumerWidget {
     required this.stagedAttachments,
     required this.archivedLiveState,
     required this.onArchiveLiveState,
+    required this.readingDown,
     required this.reportView,
     required this.toolsExpanded,
     required this.toolExpansionRevision,
@@ -80,6 +81,9 @@ class _ChatPanel extends ConsumerWidget {
   final GlobalKey<_TranscriptSurfaceState> transcriptKey;
   final List<SessionStagedAttachment> stagedAttachments;
   final Map<String, String> archivedLiveState;
+
+  /// Told whether the reader is on the way down.
+  final ValueNotifier<bool> readingDown;
   final ValueChanged<List<_LiveStateItem>> onArchiveLiveState;
   final bool reportView;
   final bool toolsExpanded;
@@ -375,7 +379,10 @@ class _ChatPanel extends ConsumerWidget {
                     Expanded(
                       child: Focus(
                         focusNode: transcriptFocusNode,
-                        child: transcript,
+                        child: _ReadingDown(
+                          away: readingDown,
+                          child: transcript,
+                        ),
                       ),
                     ),
                     // On top of the message box, so that the conversation

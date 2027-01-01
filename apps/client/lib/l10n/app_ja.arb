@@ -24,6 +24,8 @@
   "textSizeStandard": "標準",
   "textSizeLarge": "大",
   "textSizeExtraLarge": "特大",
+  "fullScreenLabel": "全画面",
+  "fullScreenHint": "時計、電池、端末のボタンを隠します。画面の端からスワイプすると表示されます。",
   "densityLabel": "表示密度",
   "densityCompact": "コンパクト",
   "densityComfortable": "標準",
