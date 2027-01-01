@@ -89,7 +89,12 @@ offer = json.loads(sh(cosy, 'pair', '--json', '--broker-url', 'http://127.0.0.1:
 go('/settings/pairing')
 tap('', 'EditText')
 # The link is never printed.
-adb('shell', f"input text '{offer['qr']}'")
+link = offer['qr']
+for i in range(0, len(link), 30):
+    adb('shell', f"input text '{link[i:i + 30]}'"); time.sleep(.5)
+time.sleep(2)
+typed = max((t for t, c, _ in nodes() if 'EditText' in c), key=len, default='')
+note('link is complete', typed == link, [len(typed), len(link)])
 adb('shell', 'input', 'keyevent', '111'); time.sleep(2)
 pressed = tap(r'^Pair device')
 time.sleep(8); shot('1-paired')
