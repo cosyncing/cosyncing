@@ -1426,6 +1426,107 @@ void main() {
       expect(userRows.last.userMessageClientKey, clientMessageId);
     });
 
+    test('a send whose place lies before a reconnect frame is not drawn at '
+        'its end', () async {
+      final controller = await attach();
+      fakeConnection.emitEvent(
+        HistoryWireEvent(
+          reset: true,
+          messages: [
+            message(const {
+              'type': 'model-output',
+              'key': 'before',
+              'text': 'Earlier answer',
+              'final': true,
+            }),
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await controller.sendPrompt('Build it');
+      final sent = fakeConnection.lastPromptClientMessageId!;
+      fakeConnection.emitEvent(
+        AckWireEvent(ackKind: 'client-message', clientMessageId: sent),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // The socket drops before the echo. The turn then writes more rows than
+      // one frame holds, so the frame on return starts after the echo.
+      fakeConnection.emitEvent(
+        HistoryWireEvent(
+          reset: true,
+          olderCursor: 'older',
+          hasEarlier: true,
+          truncated: const HistoryTruncation(shown: 2, total: 200),
+          messages: [
+            message(const {
+              'type': 'model-output',
+              'key': 'step-1',
+              'text': 'Working on it',
+            }),
+            message(const {
+              'type': 'model-output',
+              'key': 'step-2',
+              'text': 'Still working',
+            }),
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(projectedRows(), ['model-output:step-1', 'model-output:step-2']);
+    });
+
+    test('a send the broker already had is not drawn at the end of a later '
+        'frame, a send it takes now is', () async {
+      for (final duplicate in [true, false]) {
+        final controller = await attach();
+        fakeConnection.emitEvent(
+          HistoryWireEvent(
+            reset: true,
+            messages: [
+              message({
+                'type': 'model-output',
+                'key': 'before-$duplicate',
+                'text': 'Earlier answer',
+              }),
+            ],
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        await controller.sendPrompt('Build it');
+        final sent = fakeConnection.lastPromptClientMessageId!;
+        // Neither the receipt nor the echo arrived before the socket dropped.
+        fakeConnection.emitEvent(
+          HistoryWireEvent(
+            reset: true,
+            olderCursor: 'older',
+            hasEarlier: true,
+            messages: [
+              message({
+                'type': 'model-output',
+                'key': 'step-$duplicate',
+                'text': 'Working on it',
+              }),
+            ],
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(projectedRows().last, 'user-message:$sent');
+        fakeConnection.emitEvent(
+          AckWireEvent(
+            ackKind: 'client-message',
+            clientMessageId: sent,
+            duplicate: duplicate,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(projectedRows(), [
+          'model-output:step-$duplicate',
+          if (!duplicate) 'user-message:$sent',
+        ]);
+      }
+    });
+
     test('a nack removes exactly the failed row and leaves other pending '
         'rows untouched', () async {
       final controller = await attach();
