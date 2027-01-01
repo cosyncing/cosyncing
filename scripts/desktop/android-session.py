@@ -18,11 +18,11 @@ def adb(*a, **k):
 def note(step, ok, seen=''):
     steps.append([step, ok, seen])
     print('ok  ' if ok else 'FAIL', step, seen, flush=True)
-    json.dump(steps, open(f'{OUT}/steps.json', 'w'), indent=1)
+    json.dump(steps, open(f'{OUT}/{OUT_PREFIX}steps.json', 'w'), indent=1)
 
 
 def shot(name):
-    open(f'{OUT}/{name}.png', 'wb').write(adb('exec-out', 'screencap', '-p').stdout)
+    open(f'{OUT}/{OUT_PREFIX}{name}.png', 'wb').write(adb('exec-out', 'screencap', '-p').stdout)
 
 
 def nodes():
@@ -57,10 +57,12 @@ def go(route, wait=14):
     time.sleep(wait)
 
 
+STAGE = os.environ.get('STAGE', '')
+OUT_PREFIX = STAGE and STAGE + '-'
 # A conversation of the kind Claude Code writes.
 project = f'{HOME}/.claude/projects/-home-runner-demo'
 os.makedirs(project, exist_ok=True); os.makedirs(f'{HOME}/demo', exist_ok=True)
-sid = str(uuid.uuid4()); path = f'{project}/{sid}.jsonl'
+sid = '5f0c1d7e-8a51-4c43-9d0e-3b7a2f6c9e10'; path = f'{project}/{sid}.jsonl'
 now = time.time(); rows = []; parent = None
 
 
@@ -77,34 +79,44 @@ for i in range(8):
     row('user', f'Question {i + 1}: how should the table of contents look on a small screen?')
     row('assistant', [{'type': 'text', 'text': f'Answer {i + 1}. Show the first level only, and open a part with a tap. ' * 4}],
         id=f'msg_{i}', model='claude-opus-5-6', stop_reason='end_turn', type='message', usage={'input_tokens': 900, 'output_tokens': 80})
-open(path, 'w').write('\n'.join(map(json.dumps, rows)) + '\n')
+if STAGE != 'after':
+    open(path, 'w').write('\n'.join(map(json.dumps, rows)) + '\n')
 
 health = json.loads(sh('curl', '-s', 'http://127.0.0.1:7734/api/health').stdout or b'{}')
 note('server runs', bool(health.get('version')), health.get('version'))
 adb('reverse', 'tcp:7734', 'tcp:7734')
-cosy = f'{HOME}/.cosyncing/shell-bin/cosy'
-cosy = cosy if os.path.exists(cosy) else f'{HOME}/.cosyncing/bin/cosy'
-offer = json.loads(sh(cosy, 'pair', '--json', '--broker-url', 'http://127.0.0.1:7734').stdout)
+if STAGE != 'after':
+    cosy = f'{HOME}/.cosyncing/shell-bin/cosy'
+    cosy = cosy if os.path.exists(cosy) else f'{HOME}/.cosyncing/bin/cosy'
+    offer = json.loads(sh(cosy, 'pair', '--json', '--broker-url', 'http://127.0.0.1:7734').stdout)
 
-go('/settings/pairing')
-tap('', 'EditText')
-# The link is never printed.
-link = offer['qr']
-for i in range(0, len(link), 30):
-    adb('shell', f"input text '{link[i:i + 30]}'"); time.sleep(.5)
-time.sleep(2)
-typed = max((t for t, c, _ in nodes() if 'EditText' in c), key=len, default='')
-note('link is complete', typed == link, [len(typed), len(link)])
-adb('shell', 'input', 'keyevent', '111'); time.sleep(2)
-pressed = tap(r'^Pair device')
-time.sleep(8); shot('1-paired')
-note('pairing was sent', bool(pressed), [t[:80] for t, _, _ in nodes() if t][:8])
+    go('/settings/pairing')
+    tap('', 'EditText')
+    # The link is never printed.
+    link = offer['qr']
+    for i in range(0, len(link), 30):
+        adb('shell', f"input text '{link[i:i + 30]}'"); time.sleep(.5)
+    time.sleep(2)
+    typed = max((t for t, c, _ in nodes() if 'EditText' in c), key=len, default='')
+    note('link is complete', typed == link, [len(typed), len(link)])
+    adb('shell', 'input', 'keyevent', '111'); time.sleep(2)
+    pressed = tap(r'^Pair device')
+    time.sleep(8); shot('1-paired')
+    note('pairing was sent', bool(pressed), [t[:80] for t, _, _ in nodes() if t][:8])
 
 ident = base64.urlsafe_b64encode(path.encode()).decode().rstrip('=')
 session = f'/sessions/claude/{ident}'
 go(session); shot('2-session')
 seen = ' '.join(t for t, _, _ in nodes())
 note('session opens', 'Answer 8' in seen, seen[:300])
+if STAGE == 'before':
+    card = 'Get notified when an agent needs you'
+    note('card asks', card in seen)
+    tap(r'^Not now'); seen = ' '.join(t for t, _, _ in nodes()); shot('3-answered')
+    note('card is answered', card not in seen)
+    sys.exit(0 if all(s[1] for s in steps) else 1)
+if STAGE == 'after':
+    note('card stays answered', 'Get notified when an agent needs you' not in seen)
 
 adb('shell', 'cmd', 'overlay', 'enable', 'com.android.internal.display.cutout.emulation.hole'); time.sleep(6)
 go(session); shot('3-session-hole')

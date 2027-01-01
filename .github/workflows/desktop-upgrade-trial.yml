@@ -14,11 +14,11 @@ env:
   # Empty: put the package of a rehearsal in place of the installed app.
   TRIAL_TO: ''
   TRIAL_PLACED: 0.19.0
-  TRIAL_RUN: 53157323959
+  TRIAL_RUN: 53100655615
 
 jobs:
-  android-session:
-    name: android session
+  android:
+    name: android file
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -38,7 +38,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p output/upgrade-trial
-          gh run download $TRIAL_RUN --repo cosyncing/cosyncing --name client-rehearsal-build-$TRIAL_RUN-1-android --dir output/apk
+          for v in $TRIAL_FROM $TRIAL_PLACED; do gh release download client-v$v --repo cosyncing/cosyncing --dir output/apk --pattern '*-android.apk'; done
           ls -l output/apk
       - name: Start an emulator, install, update and open
         run: |
@@ -86,125 +86,18 @@ jobs:
           done
           "$adb_path" shell input keyevent 82
 
-          apk="$(ls output/apk/*-android.apk)"
-          "$adb_path" install -r "$apk"
-          "$adb_path" shell pm grant com.cosyncing.client android.permission.POST_NOTIFICATIONS || true
-          ADB="$adb_path" python3 scripts/desktop/android-session.py
-      - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
-        if: ${{ always() }}
-        with:
-          name: upgrade-trial-android-session-${{ github.run_id }}-${{ github.run_attempt }}
-          path: output/upgrade-trial
-          retention-days: 5
-  android:
-    if: false
-    name: android file
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Fetch the files
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p output/upgrade-trial
-          gh run download $TRIAL_RUN --repo cosyncing/cosyncing --name client-rehearsal-build-$TRIAL_RUN-1-android --dir output/apk
-          ls -l output/apk
-      - name: Start an emulator, install, update and open
-        run: |
-          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          test -n "$sdk_root"
-          sdkmanager_path="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
-          avdmanager_path="$sdk_root/cmdline-tools/latest/bin/avdmanager"
-          emulator_path="$sdk_root/emulator/emulator"
-          adb_path="$sdk_root/platform-tools/adb"
-          need() {
-            for executable in "$@"; do
-              test -x "$executable" || { echo "::error::Missing $executable"; exit 1; }
-            done
-          }
-          need "$sdkmanager_path" "$avdmanager_path"
-
-          # The hosted image has no emulator until this installs it.
-          "$sdkmanager_path" "platform-tools" "emulator" "platforms;android-35" "system-images;android-35;google_apis;x86_64"
-          need "$emulator_path" "$adb_path"
-
-          # Without /dev/kvm an x86_64 system does not start in time.
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-          # avdmanager and the emulator look in different folders by default.
-          export ANDROID_AVD_HOME="$HOME/.android/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          printf 'no\n' | "$avdmanager_path" create avd --force --name cosyncing-ci --package "system-images;android-35;google_apis;x86_64"
-          emulator_log="$RUNNER_TEMP/emulator.log"
-          "$emulator_path" -avd cosyncing-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$emulator_log" 2>&1 &
-          emulator_pid=$!
-          boot_deadline=$((SECONDS + 300))
-          until [[ "$("$adb_path" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do
-            if ((SECONDS >= boot_deadline)) || ! kill -0 "$emulator_pid" 2>/dev/null; then
-              echo "::error::The Android emulator did not start."
-              "$adb_path" devices -l
-              tail -n 100 "$emulator_log"
-              exit 1
-            fi
-            sleep 2
-          done
-          "$adb_path" shell input keyevent 82
-
           app=com.cosyncing.client; out=output/upgrade-trial; failed=0
           "$adb_path" shell settings put global window_animation_scale 0
-          for v in $TRIAL_PLACED; do
+          for v in $TRIAL_FROM $TRIAL_PLACED; do
             # The second install is an update: the same key, and the data stays.
-            "$adb_path" install -r output/apk/cosyncing-client-$v-android.apk
+            "$adb_path" install -r output/apk/cosyncing-client-$v-android.apk || { echo "FAIL install $v"; failed=1; }
             "$adb_path" shell dumpsys package $app | grep -m2 -E 'versionName|versionCode' | tee $out/$v-package.txt
             grep -q "versionName=$v" $out/$v-package.txt || { echo "FAIL version $v"; failed=1; }
             "$adb_path" shell pm grant $app android.permission.POST_NOTIFICATIONS || true
             "$adb_path" logcat -c
-            "$adb_path" shell am start -W -n "$("$adb_path" shell cmd package resolve-activity --brief $app | tail -n 1 | tr -d '\r')" | tee $out/$v-start.txt
-            sleep 25
-            "$adb_path" exec-out screencap -p > $out/$v-screen.png
-            "$adb_path" shell pidof $app || { echo "FAIL $v does not run"; failed=1; }
-            "$adb_path" logcat -d -b crash > $out/$v-crash.txt
-            test -s $out/$v-crash.txt && { echo "FAIL $v crashed"; cat $out/$v-crash.txt; failed=1; }
-            "$adb_path" shell am force-stop $app
+            stage=before; test $v = $TRIAL_PLACED && stage=after
+            STAGE=$stage ADB="$adb_path" python3 scripts/desktop/android-session.py || failed=1
           done
-          # Full screen on a phone with a camera hole: switch it on in Settings and start again.
-          "$adb_path" shell cmd overlay list | grep -i cutout | tee $out/cutouts.txt || true
-          "$adb_path" shell cmd overlay enable com.android.internal.display.cutout.emulation.hole || true
-          sleep 5
-          activity="$("$adb_path" shell cmd package resolve-activity --brief $app | tail -n 1 | tr -d '\r')"
-          "$adb_path" logcat -c
-          "$adb_path" shell am start -W -n "$activity" --es route /settings/appearance
-          sleep 20
-          dump() { "$adb_path" shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; "$adb_path" exec-out cat /sdcard/ui.xml > "$1"; }
-          dump $out/settings.xml; sleep 2; dump $out/settings.xml
-          "$adb_path" exec-out screencap -p > $out/full-0-settings.png
-          for i in 1 2 3 4; do
-            spot="$(python3 - $out/settings.xml <<'PY'
-          import re,sys
-          t=open(sys.argv[1],encoding='utf-8',errors='replace').read()
-          for n in re.findall(r'<node [^>]*>',t):
-              if re.search(r'(text|content-desc)="[^"]*Full screen',n):
-                  a=list(map(int,re.search(r'bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"',n).groups()))
-                  print(a[2]-60,(a[1]+a[3])//2); break
-          PY
-            )"
-            test -n "$spot" && break
-            "$adb_path" shell input swipe 500 1600 500 700; sleep 2; dump $out/settings.xml
-          done
-          echo "switch at: $spot"
-          if test -n "$spot"; then
-            "$adb_path" shell input tap $spot; sleep 4
-            "$adb_path" exec-out screencap -p > $out/full-1-on.png
-            "$adb_path" shell dumpsys window | grep -iE "cutoutMode|layoutInDisplayCutoutMode|statusBars.*visible|type=statusBars" | head -20 | tee $out/full-window.txt
-            "$adb_path" shell am force-stop $app; sleep 1
-            "$adb_path" shell am start -W -n "$activity"; sleep 15
-            "$adb_path" exec-out screencap -p > $out/full-2-again.png
-            "$adb_path" shell pidof $app || { echo "FAIL does not run in full screen"; failed=1; }
-          else echo "FAIL no switch for full screen"; failed=1; fi
-          "$adb_path" logcat -d -b crash > $out/full-crash.txt
-          test -s $out/full-crash.txt && { echo "FAIL crashed"; cat $out/full-crash.txt; failed=1; }
           exit $failed
       - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
         if: ${{ always() }}
@@ -213,7 +106,6 @@ jobs:
           path: output/upgrade-trial
           retention-days: 5
   upgrade:
-    if: false
     name: ${{ matrix.mode }} ${{ matrix.end }} ${{ matrix.os }}
     env:
       TRIAL_END: ${{ matrix.end }}
@@ -227,9 +119,6 @@ jobs:
           - { os: ubuntu-24.04, mode: upgrade, end: quit }
           - { os: windows-2025, mode: upgrade, end: quit }
           - { os: macos-15, mode: upgrade, end: quit }
-          - { os: macos-15, mode: sign-in-allow, end: quit }
-          - { os: macos-15, mode: sign-in-fresh, end: quit }
-          - { os: windows-2025, mode: sign-in-fresh, end: kill }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -247,14 +136,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p output/client-release
-          case "$RUNNER_OS" in Linux) part=linux ;; macOS) part=macos ;; Windows) part=windows ;; esac
-          gh run download $TRIAL_RUN --repo cosyncing/cosyncing --name client-rehearsal-build-$TRIAL_RUN-1-$part --dir output/client-release
+          gh release download client-v$TRIAL_PLACED --repo cosyncing/cosyncing --dir output/client-release --pattern '*linux-x64.tar.gz' --pattern '*-unsigned.zip'
           ls output/client-release
           mkdir -p output/built
           case "$RUNNER_OS" in
             Linux) tar -xzf output/client-release/*-linux-x64.tar.gz -C output/built ;;
             macOS) ditto -x -k output/client-release/*-macos-arm64-unsigned.zip output/built ;;
-            Windows) /c/Windows/System32/tar.exe -xf "$(find output/client-release -name '*-windows-x64-unsigned.zip')" -C output/built ;;
+            Windows) /c/Windows/System32/tar.exe -xf output/client-release/*-windows-x64-unsigned.zip -C output/built ;;
           esac
           ls output/built
       - name: Prepare a Linux desktop
