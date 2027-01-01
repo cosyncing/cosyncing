@@ -1238,6 +1238,7 @@ class _StatusTabPanelState extends ConsumerState<_StatusTabPanel> {
               )
             else
               _FullLiveStatePanel(
+                sessionKey: widget.sessionKey,
                 archivedIdentities: widget.archivedIdentities,
                 onArchive: widget.onArchive,
                 liveState: state.liveState,

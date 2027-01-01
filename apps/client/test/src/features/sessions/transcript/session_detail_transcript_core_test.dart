@@ -1006,7 +1006,7 @@ void main() {
           'title': title,
         }),
       );
-      const stripKey = ValueKey('session-live-strip-goal:current');
+      const stripKey = ValueKey('session-background-goal:current');
 
       await tester.pumpWidget(
         buildSessionDetailTestPage(
@@ -1017,9 +1017,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(stripKey), findsOneWidget);
+      await tester.tap(find.byKey(stripKey));
+      await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(
-          const ValueKey('session-live-strip-archive-goal:current'),
+          const ValueKey('session-live-state-dismiss-goal:current'),
         ),
       );
       await tester.pump(const Duration(milliseconds: 300));
@@ -1048,14 +1050,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(stripKey), findsOneWidget);
-      expect(find.text('Needs a decision'), findsAtLeastNWidgets(1));
+      // What needs an answer is shown in full and has no button to hide in.
+      expect(find.byKey(stripKey), findsNothing);
+      expect(find.text('Needs a decision').hitTestable(), findsOneWidget);
     });
 
-    testWidgets('drag archives the last strip and collapses its gap', (
+    testWidgets('a pull dismisses the last card and closes its list and gap', (
       tester,
     ) async {
-      const stripKey = ValueKey('session-live-strip-task-list:plan');
+      const stripKey = ValueKey('session-background-task-list:plan');
       await tester.pumpWidget(
         buildSessionDetailTestPage(
           events: [
@@ -1075,9 +1078,21 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.drag(find.byKey(stripKey), const Offset(110, 0));
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(stripKey));
       await tester.pumpAndSettle();
+      // At the symbol: on its text a pull selects.
+      await tester.dragFrom(
+        tester.getTopLeft(
+              find.byKey(
+                const ValueKey('session-live-state-swipe-task-list:plan'),
+              ),
+            ) +
+            const Offset(24, 30),
+        const Offset(500, 0),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('session-background-list')), findsNothing);
 
       expect(find.byKey(stripKey), findsNothing);
       expect(
@@ -1123,7 +1138,7 @@ void main() {
               },
           }),
         );
-        const stripKey = ValueKey('session-live-strip-task-list:plan');
+        const stripKey = ValueKey('session-background-task-list:plan');
         const fullKey = Key('session-task-list-state-task-list:plan');
         final connection = ScriptedSessionDetailConnection(
           events: [
@@ -1147,7 +1162,7 @@ void main() {
 
         await tester.tap(
           find.byKey(
-            const ValueKey('session-live-strip-archive-task-list:plan'),
+            const ValueKey('session-live-state-dismiss-task-list:plan'),
           ),
         );
         await tester.pump(const Duration(milliseconds: 300));
@@ -1171,7 +1186,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           find.byKey(
-            const ValueKey('session-live-strip-task-list:new-plan'),
+            const ValueKey('session-background-task-list:new-plan'),
           ),
           findsOneWidget,
         );
@@ -1185,7 +1200,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byKey(stripKey), findsOneWidget);
+        // A plan to approve is shown in full, whatever was dismissed before.
+        expect(find.byKey(stripKey), findsNothing);
         expect(find.byKey(fullKey).hitTestable(), findsOneWidget);
       },
     );

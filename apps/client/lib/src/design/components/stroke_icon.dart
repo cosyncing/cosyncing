@@ -201,6 +201,21 @@ enum StrokeGlyph {
 
   /// Mark as read.
   unread,
+
+  /// Ended well.
+  done,
+
+  /// Ended badly.
+  failed,
+
+  /// Not begun.
+  waiting,
+
+  /// What a session works towards.
+  goal,
+
+  /// A list of tasks.
+  tasks,
 }
 
 /// Paints a [StrokeGlyph] at [size] logical pixels.
@@ -400,6 +415,13 @@ const Map<StrokeGlyph, List<String>> _outlines = {
   StrokeGlyph.slash: ['R3 4 18 16 3', 'M14 8l-4 8'],
   StrokeGlyph.agent: ['R4 8 16 11 3', 'M12 8V4.5M9 13v1.5M15 13v1.5'],
   StrokeGlyph.unread: ['M3 12.5l4 4 8-9M12 15.5l1 1 8-9'],
+  StrokeGlyph.done: ['C12 12 8.5', 'M8.3 12.3l2.5 2.5 4.9-5.3'],
+  StrokeGlyph.failed: ['C12 12 8.5', 'M9.2 9.2l5.6 5.6M14.8 9.2l-5.6 5.6'],
+  StrokeGlyph.waiting: ['C12 12 8.5'],
+  StrokeGlyph.goal: ['C12 12 8.5', 'C12 12 4', 'C12 12 .4'],
+  StrokeGlyph.tasks: [
+    'M12 6h8M12 12h8M12 18h8M4 6l1.5 1.5L8.5 4.500M4 17l1.5 1.500 3-3',
+  ],
 };
 
 /// Parsed once per glyph; the outlines are constant.

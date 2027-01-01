@@ -1,268 +1,6 @@
 part of 'session_detail_page.dart';
 
-class _ArchivableLiveStateItem extends StatefulWidget {
-  const _ArchivableLiveStateItem({
-    required this.item,
-    required this.summary,
-    required this.initiallyExpanded,
-    required this.onArchive,
-    required this.archiveTargetKey,
-    required this.fullCard,
-    super.key,
-  });
-
-  final _LiveStateItem item;
-
-  /// Counts across the whole band; null when the strip holds one item.
-  final _LiveStateSummary? summary;
-  final bool initiallyExpanded;
-  final VoidCallback onArchive;
-  final GlobalKey archiveTargetKey;
-  final Widget fullCard;
-
-  @override
-  State<_ArchivableLiveStateItem> createState() =>
-      _ArchivableLiveStateItemState();
-}
-
-class _ArchivableLiveStateItemState extends State<_ArchivableLiveStateItem> {
-  static const double _archiveThreshold = 72;
-
-  final GlobalKey _flightSourceKey = GlobalKey(
-    debugLabel: 'session-live-state-flight-source',
-  );
-  late bool _expanded = widget.initiallyExpanded;
-  double _dragOffset = 0;
-  final bool _committing = false;
-  PointerDeviceKind? _pointerKind;
-
-  // There is no auto-archive. A finished card stays until the reader dismisses
-  // it (swipe, the archive button, a row's dismiss, or Clear finished): the
-  // protocol keeps a done task list pinned until `cleared` and the projection
-  // keeps finished activities as evidence, while done goals are dropped before
-  // they reach here. The old 3-second timer only ever deleted a finished list
-  // out from under whoever had just opened it. It also keyed on the LOCALIZED
-  // status label, so it fired in English and never in Chinese.
-  @override
-  void didUpdateWidget(covariant _ArchivableLiveStateItem oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.initiallyExpanded && !oldWidget.initiallyExpanded) {
-      _expanded = true;
-    }
-  }
-
-  bool get _allowsDrag =>
-      _pointerKind == PointerDeviceKind.touch ||
-      _pointerKind == PointerDeviceKind.mouse ||
-      _pointerKind == PointerDeviceKind.trackpad;
-
-  Future<void> _commitArchive() async {
-    if (_committing) return;
-    widget.onArchive();
-    if (mounted) setState(() => _dragOffset = 0);
-  }
-
-  void _onDragUpdate(DragUpdateDetails details) {
-    if (!_allowsDrag || _committing) return;
-    final raw = (_dragOffset + details.delta.dx).clamp(0.0, 240.0);
-    setState(() {
-      _dragOffset = raw > 96 ? 96 + (raw - 96) * 0.25 : raw;
-    });
-  }
-
-  void _onDragEnd(DragEndDetails details) {
-    if (_dragOffset >= _archiveThreshold) {
-      unawaited(_commitArchive());
-    } else {
-      setState(() => _dragOffset = 0);
-    }
-  }
-
-  List<Widget> _stripChildren(BuildContext context, {required bool compact}) {
-    final theme = Theme.of(context);
-    final tokens = context.tokens;
-    final l10n = AppLocalizations.of(context);
-    final item = widget.item;
-    final summary = widget.summary;
-    final secondary = theme.textTheme.labelMedium?.copyWith(
-      color: tokens.textSecondary,
-    );
-    final counts = summary == null
-        ? const <(String, int, Color, String)>[]
-        : [
-            if (summary.running > 0)
-              (
-                'running',
-                summary.running,
-                tokens.statusWorking,
-                l10n.liveStateRunningCount(summary.running),
-              ),
-            if (summary.paused > 0)
-              (
-                'paused',
-                summary.paused,
-                tokens.statusIdle,
-                l10n.liveStatePausedCount(summary.paused),
-              ),
-            if (summary.failed > 0)
-              (
-                'failed',
-                summary.failed,
-                tokens.statusError,
-                l10n.liveStateFailedCount(summary.failed),
-              ),
-            if (summary.done > 0)
-              (
-                'done',
-                summary.done,
-                tokens.textTertiary,
-                l10n.liveStateDoneCount(summary.done),
-              ),
-          ];
-    return [
-      const SizedBox(width: 12),
-      Icon(item.icon, size: 16),
-      const SizedBox(width: 8),
-      if (!compact) Text(item.label, style: theme.textTheme.labelLarge),
-      for (final (index, (phase, count, color, label)) in counts.indexed) ...[
-        if (index > 0 || !compact || counts.isEmpty) const SizedBox(width: 8),
-        _LiveStateCountChip(
-          key: Key('session-live-strip-count-$phase'),
-          color: color,
-          text: compact ? '$count' : label,
-          semanticLabel: label,
-        ),
-      ],
-      if (item.total != null) ...[
-        const SizedBox(width: 8),
-        Text(
-          '${widget.item.done ?? 0}/${widget.item.total}',
-          key: const Key('session-live-strip-progress'),
-          style: secondary,
-        ),
-      ],
-      const SizedBox(width: 8),
-      Expanded(
-        child: Text(
-          item.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: tokens.textSecondary,
-          ),
-        ),
-      ),
-      StatusPill(
-        label: item.statusLabel,
-        color: _liveStatePhaseColor(tokens, item.phase),
-      ),
-      Icon(_expanded ? Icons.expand_less : Icons.expand_more, size: 18),
-      IconButton(
-        key: ValueKey('session-live-strip-archive-${item.id}'),
-        tooltip: l10n.dismiss,
-        visualDensity: VisualDensity.compact,
-        onPressed: () => unawaited(_commitArchive()),
-        icon: const Icon(Icons.close, size: 16),
-      ),
-    ];
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final duration = reduceMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 200);
-    final content = _committing
-        ? const SizedBox.shrink(
-            key: Key('session-live-state-archiving'),
-          )
-        : Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Listener(
-              key: _flightSourceKey,
-              onPointerDown: (event) => _pointerKind = event.kind,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onHorizontalDragUpdate: _onDragUpdate,
-                onHorizontalDragEnd: _onDragEnd,
-                child: AnimatedContainer(
-                  duration: duration,
-                  transform: Matrix4.translationValues(_dragOffset, 0, 0),
-                  transformAlignment: Alignment.centerLeft,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Material(
-                        key: ValueKey('session-live-strip-${widget.item.id}'),
-                        color: tokens.surface2,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(
-                            tokens.radiusSm,
-                          ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          key: ValueKey(
-                            'session-live-strip-toggle-${widget.item.id}',
-                          ),
-                          onTap: () => setState(() => _expanded = !_expanded),
-                          child: SizedBox(
-                            height: 40,
-                            child: LayoutBuilder(
-                              builder: (context, constraints) => Row(
-                                children: _stripChildren(
-                                  context,
-                                  // Below 420 the counts go dot-and-number
-                                  // and the kind label yields to them: the
-                                  // front item's icon already names its kind.
-                                  compact: constraints.maxWidth < 420,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (reduceMotion)
-                        Offstage(
-                          offstage: !_expanded,
-                          child: Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: widget.fullCard,
-                          ),
-                        )
-                      else
-                        AnimatedCrossFade(
-                          duration: duration,
-                          crossFadeState: _expanded
-                              ? CrossFadeState.showSecond
-                              : CrossFadeState.showFirst,
-                          firstChild: const SizedBox.shrink(),
-                          secondChild: Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: widget.fullCard,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
-    // A zero-duration size animation still starts its controller during
-    // layout. Reduced motion uses the final layout directly and keeps the
-    // expanded panel mounted so its local state survives collapsing.
-    if (reduceMotion) return content;
-    return AnimatedSize(
-      duration: duration,
-      alignment: Alignment.topCenter,
-      child: content,
-    );
-  }
-}
-
-/// The semantic color of a band phase, shared by the strip and its counts.
+/// The color that says how something is going.
 Color _liveStatePhaseColor(AppTokens tokens, _LiveStatePhase phase) =>
     switch (phase) {
       _LiveStatePhase.needsInput => tokens.statusNeedsInput,
@@ -271,178 +9,8 @@ Color _liveStatePhaseColor(AppTokens tokens, _LiveStatePhase phase) =>
       _LiveStatePhase.paused || _LiveStatePhase.done => tokens.statusIdle,
     };
 
-/// One per-phase count on the strip: a static dot and a number.
-///
-/// The dot never pulses. The strip can sit on screen for an hour, and a
-/// perpetual animation repaints the whole web frame (see the design README).
-class _LiveStateCountChip extends StatelessWidget {
-  const _LiveStateCountChip({
-    required this.color,
-    required this.text,
-    required this.semanticLabel,
-    super.key,
-  });
-
-  final Color color;
-  final String text;
-  final String semanticLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final chip = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        StatusDot(color: color, size: 8),
-        const SizedBox(width: 4),
-        Text(
-          text,
-          style: theme.textTheme.labelMedium?.copyWith(
-            color: context.tokens.textSecondary,
-          ),
-        ),
-      ],
-    );
-    if (text == semanticLabel) return chip;
-    return Tooltip(
-      message: semanticLabel,
-      child: Semantics(
-        label: semanticLabel,
-        child: ExcludeSemantics(child: chip),
-      ),
-    );
-  }
-}
-
-/// The outcomes in the expanded band: a foldable header carrying their count
-/// and one action that dismisses them all, then the cards themselves.
-///
-/// The fold follows [openByDefault] until the reader toggles it, and from then
-/// on keeps the reader's choice for as long as the section exists. Clearing
-/// every outcome removes the section, so the next one starts from the default
-/// again.
-class _FinishedLiveStateSection extends StatefulWidget {
-  const _FinishedLiveStateSection({
-    required this.count,
-    required this.openByDefault,
-    required this.onClear,
-    required this.children,
-    super.key,
-  });
-
-  final int count;
-  final bool openByDefault;
-  final VoidCallback onClear;
-  final List<Widget> children;
-
-  @override
-  State<_FinishedLiveStateSection> createState() =>
-      _FinishedLiveStateSectionState();
-}
-
-class _FinishedLiveStateSectionState extends State<_FinishedLiveStateSection> {
-  late bool _open = widget.openByDefault;
-  bool _toggled = false;
-
-  @override
-  void didUpdateWidget(covariant _FinishedLiveStateSection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!_toggled) _open = widget.openByDefault;
-  }
-
-  void _toggle() {
-    setState(() {
-      _toggled = true;
-      _open = !_open;
-    });
-    if (!_open) return;
-    // The band's height is capped well below the transcript, so the cards
-    // that just opened sit under its bottom edge. Bring the section's top to
-    // the top of the band, cards beneath it, once they are laid out.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_open) return;
-      unawaited(
-        Scrollable.ensureVisible(
-          context,
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-        ),
-      );
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final tokens = context.tokens;
-    final l10n = AppLocalizations.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Semantics(
-                button: true,
-                expanded: _open,
-                child: InkWell(
-                  key: const Key('session-live-state-finished-toggle'),
-                  borderRadius: BorderRadius.circular(tokens.radiusSm),
-                  onTap: _toggle,
-                  child: ConstrainedBox(
-                    // A touch target, not just a label.
-                    constraints: const BoxConstraints(minHeight: 40),
-                    child: Row(
-                      children: [
-                        const SizedBox(width: 4),
-                        Icon(
-                          _open ? Icons.expand_less : Icons.expand_more,
-                          size: 16,
-                          color: tokens.textSecondary,
-                        ),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            l10n.liveStateFinishedSection(widget.count),
-                            key: const Key(
-                              'session-live-state-finished-header',
-                            ),
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: tokens.textSecondary,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            TextButton(
-              key: const Key('session-live-state-clear-finished'),
-              onPressed: widget.onClear,
-              child: Text(l10n.liveStateClearFinished),
-            ),
-          ],
-        ),
-        if (_open)
-          for (var index = 0; index < widget.children.length; index++) ...[
-            const SizedBox(height: 8),
-            widget.children[index],
-          ],
-      ],
-    );
-  }
-}
-
-/// One card in the expanded band, with its own dismiss beside it.
-///
-/// The strip's archive only ever reached the item that fronts it, so clearing
-/// fifteen finished agents took fifteen trips through the strip. A card that
-/// needs an answer cannot be archived, so it reserves the space instead and the
-/// cards stay aligned.
+/// One card with its own dismiss beside it, or a pull to the side. What needs
+/// an answer cannot be dismissed.
 class _DismissibleLiveStateRow extends StatelessWidget {
   const _DismissibleLiveStateRow({
     required this.item,
@@ -461,19 +29,26 @@ class _DismissibleLiveStateRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(child: child),
-        const SizedBox(width: 4),
-        SizedBox(
-          width: 40,
-          child: onDismiss == null
-              ? null
-              : IconButton(
-                  key: ValueKey('session-live-state-dismiss-${item.id}'),
-                  tooltip: AppLocalizations.of(context).dismiss,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onDismiss,
-                  icon: const Icon(Icons.close, size: 16),
-                ),
-        ),
+        if (onDismiss != null)
+          IconButton(
+            key: ValueKey('session-live-state-dismiss-${item.id}'),
+            tooltip: AppLocalizations.of(context).dismiss,
+            onPressed: onDismiss,
+            style: IconButton.styleFrom(
+              // As high as the smallest row, so that it stands in its middle.
+              fixedSize: usesTouchSizes(context)
+                  ? const Size(40, 48)
+                  : const Size(32, 40),
+              minimumSize: Size.zero,
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            icon: StrokeIcon(
+              StrokeGlyph.close,
+              size: 15,
+              color: context.tokens.textTertiary,
+            ),
+          ),
       ],
     );
     if (onDismiss == null) return row;
@@ -582,18 +157,32 @@ class _CommandProgressCardState extends State<_CommandProgressCard> {
   }
 }
 
-class _AgentActivityCard extends StatefulWidget {
-  const _AgentActivityCard({required this.activity, super.key});
+/// One agent or command: what it does, its figures and for how long. A tap
+/// shows its steps or its output, the arrow opens an agent's own session.
+class _AgentActivityCard extends ConsumerStatefulWidget {
+  const _AgentActivityCard({
+    required this.activity,
+    required this.sessionKey,
+    required this.inset,
+    required this.openAtFirst,
+    super.key,
+  });
 
   final AgentActivitySnapshot activity;
 
+  /// The session that started it.
+  final SessionDetailKey sessionKey;
+  final double inset;
+  final bool openAtFirst;
+
   @override
-  State<_AgentActivityCard> createState() => _AgentActivityCardState();
+  ConsumerState<_AgentActivityCard> createState() => _AgentActivityCardState();
 }
 
-class _AgentActivityCardState extends State<_AgentActivityCard> {
+class _AgentActivityCardState extends ConsumerState<_AgentActivityCard> {
   Timer? _ticker;
   late int _startedAtMs;
+  late bool _open = widget.openAtFirst;
   bool _tickerEnabled = false;
 
   @override
@@ -648,191 +237,299 @@ class _AgentActivityCardState extends State<_AgentActivityCard> {
     super.dispose();
   }
 
+  /// How long it took, or takes.
+  ///
+  /// A running card floors elapsed at the wall clock, because a quiet agent
+  /// reports nothing for minutes. A finished one shows exactly what was
+  /// measured, and nothing when nothing was: [_startedAtMs] may be a guess
+  /// from the first time it was drawn.
+  String? get _elapsed {
+    final measured = widget.activity.elapsedMs;
+    if (widget.activity.status != AgentActivityStatus.running) {
+      return measured == null ? null : _formatElapsedMilliseconds(measured);
+    }
+    final wallClock = DateTime.now().millisecondsSinceEpoch - _startedAtMs;
+    return _formatElapsedMilliseconds(math.max(wallClock, measured ?? 0));
+  }
+
+  /// The session of this agent. Not every agent names its session and its
+  /// work here alike, so the same title counts as well.
+  SessionInfo? get _session {
+    if (widget.activity.kind == AgentActivityKind.command) return null;
+    final key = widget.sessionKey;
+    final roster = ref.watch(sessionListControllerProvider);
+    if (roster.source !=
+        RosterSource.of(ref.watch(activeBrokerProfileProvider))) {
+      return null;
+    }
+    final parent = roster.sessions
+        .where(
+          (session) => session.tool == key.tool && session.id == key.sessionId,
+        )
+        .firstOrNull;
+    if (parent == null) return null;
+    final lineage = SessionRosterLineage.of(roster.sessions);
+    final children = [
+      for (final child in lineage.childKeysOf(
+        sessionCompositeRosterKey(parent),
+      ))
+        ?lineage.sessionForKey(child),
+    ];
+    return children
+            .where(
+              (session) =>
+                  widget.activity.key ==
+                  'agent:${session.nativeId ?? session.id}',
+            )
+            .firstOrNull ??
+        children
+            .where((session) => session.title == widget.activity.title)
+            .firstOrNull;
+  }
+
+  void _openSession(SessionInfo session) {
+    final router = GoRouter.of(context);
+    final open = ref.read(openSessionsControllerProvider.notifier);
+    if (ModalRoute.of(context) is PopupRoute) Navigator.pop(context);
+    open.open(SessionRef.fromSession(session));
+    router.go(
+      sessionDetailLocation(tool: session.tool, sessionId: session.id),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
-    final wallClock = DateTime.now().millisecondsSinceEpoch - _startedAtMs;
-    final running = widget.activity.status == AgentActivityStatus.running;
-    // A running card floors elapsed at wall-clock, because a quiet agent emits
-    // nothing for minutes. A finished one reports exactly what was measured:
-    // the floor would otherwise keep a completed duration growing on screen.
-    //
-    // "Reports exactly what was measured" is taken literally: a finished card
-    // with NO measured duration shows no duration. Falling back to the wall
-    // clock there meant a terminal card that arrived without `elapsedMs` kept
-    // growing on every rebuild — the `_startedAtMs` it fell back to is a local
-    // first-render guess, and nothing re-syncs it when the status lands, which
-    // is the same climbing the floor above exists to prevent.
-    final elapsedText = running
-        ? _formatElapsedMilliseconds(
-            wallClock > (widget.activity.elapsedMs ?? 0)
-                ? wallClock
-                : widget.activity.elapsedMs ?? 0,
-          )
-        : widget.activity.elapsedMs != null
-        ? _formatElapsedMilliseconds(widget.activity.elapsedMs!)
-        : null;
-    final label = switch (widget.activity.kind) {
-      AgentActivityKind.workflow => l10n.backgroundWorkflow,
-      AgentActivityKind.subagent => l10n.backgroundAgent,
-      AgentActivityKind.command => l10n.backgroundCommand,
-      AgentActivityKind.unknown => l10n.backgroundActivity,
-    };
-    // Chrome follows the reported status. It was pinned to the working color
-    // and the word "Running", so a finished or failed card announced itself as
-    // still running — which for a background command is the opposite of the
-    // fact the card exists to deliver.
-    final statusColor = switch (widget.activity.status) {
-      AgentActivityStatus.running => tokens.statusWorking,
-      AgentActivityStatus.error => tokens.statusError,
-      // `retired` is a withdrawal: the projection removes the row before it can
-      // reach a card, so these two branches exist for exhaustiveness only.
-      AgentActivityStatus.done ||
-      AgentActivityStatus.retired ||
-      AgentActivityStatus.unknown => tokens.statusIdle,
-    };
-    final statusLabel = switch (widget.activity.status) {
-      AgentActivityStatus.running => l10n.running,
-      AgentActivityStatus.done => l10n.done,
-      AgentActivityStatus.error => l10n.failed,
-      AgentActivityStatus.retired || AgentActivityStatus.unknown => label,
-    };
-    final isCommand = widget.activity.kind == AgentActivityKind.command;
-    final tokenFigure =
-        widget.activity.tokens?.input ?? widget.activity.tokens?.output;
-    final details = <String>[
-      if (widget.activity.subtitle case final subtitle?) subtitle,
-      // A lone agent's "1/1 agents" restates the status pill beside it.
-      if (widget.activity.agentsDone != null &&
-          (widget.activity.agentsTotal ?? 0) > 1)
-        l10n.agentsProgress(
-          widget.activity.agentsDone!,
-          widget.activity.agentsTotal!,
-        ),
+    final activity = widget.activity;
+    final running = activity.status == AgentActivityStatus.running;
+    final failed = activity.status == AgentActivityStatus.error;
+    final isCommand = activity.kind == AgentActivityKind.command;
+    final tokenFigure = activity.tokens?.input ?? activity.tokens?.output;
+    final facts = [
+      if (!isCommand) ?activity.subtitle,
+      // A lone agent's "1/1 agents" says nothing its own state does not.
+      if (activity.agentsDone != null && (activity.agentsTotal ?? 0) > 1)
+        l10n.agentsProgress(activity.agentsDone!, activity.agentsTotal!),
+      if (activity.toolCalls case final calls?) l10n.toolsCount(calls),
       if (tokenFigure != null) l10n.tokensCount(formatTokenCount(tokenFigure)),
-      if (widget.activity.toolCalls case final calls?) l10n.toolsCount(calls),
-      if (widget.activity.exitCode case final code?) l10n.exitCode(code),
-    ];
-
-    // A shell is not an agent, and the band can hold both at once.
-    final leading = Icon(
-      isCommand ? Icons.terminal : Icons.psychology,
-      color: statusColor,
+      if (activity.exitCode case final code?) l10n.exitCode(code),
+    ].join(' · ');
+    final quiet = theme.textTheme.bodySmall?.copyWith(
+      color: tokens.textSecondary,
+      fontFeatures: const [FontFeature.tabularFigures()],
     );
-    final title = Text(
-      widget.activity.title,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.bodyMedium,
+    final color = running
+        ? tokens.statusWorking
+        : failed
+        ? tokens.statusError
+        : tokens.textSecondary;
+    // A command always opens: that it has written nothing is a fact about it.
+    // Anything else opens only when there is something to see.
+    final expandable =
+        isCommand || activity.children.isNotEmpty || activity.output != null;
+    final open = _open && expandable;
+    final session = _session;
+    final summary = Padding(
+      padding: EdgeInsets.symmetric(horizontal: widget.inset, vertical: 6),
+      child: Row(
+        children: [
+          StrokeIcon(
+            isCommand ? StrokeGlyph.terminal : StrokeGlyph.agent,
+            color: color,
+            semanticLabel: switch (activity.kind) {
+              AgentActivityKind.workflow => l10n.backgroundWorkflow,
+              AgentActivityKind.subagent => l10n.backgroundAgent,
+              AgentActivityKind.command => l10n.backgroundCommand,
+              AgentActivityKind.unknown => l10n.backgroundActivity,
+            },
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  activity.title,
+                  maxLines: open ? 12 : 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium,
+                ),
+                if (facts.isNotEmpty)
+                  Text(
+                    facts,
+                    key: const Key('session-agent-activity-facts'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: quiet,
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (!running)
+                Text(
+                  failed ? l10n.failed : l10n.done,
+                  key: const Key('session-agent-activity-outcome'),
+                  style: quiet?.copyWith(color: failed ? color : null),
+                ),
+              if (_elapsed case final elapsed?)
+                Text(
+                  elapsed,
+                  key: const Key('session-agent-activity-elapsed'),
+                  style: quiet,
+                ),
+            ],
+          ),
+          if (expandable) ...[
+            const SizedBox(width: 6),
+            StrokeIcon(
+              StrokeGlyph.chevronDown,
+              size: 16,
+              quarterTurns: open ? 2 : 0,
+              color: tokens.textTertiary,
+            ),
+          ],
+        ],
+      ),
     );
-    final subtitle = Text(
-      [
-        label,
-        if (elapsedText != null) elapsedText,
-        if (!isCommand) ...details,
-      ].join(' · '),
-      key: const Key('session-agent-activity-summary'),
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.labelMedium?.copyWith(color: tokens.textSecondary),
-    );
-    final trailing = StatusPill(label: statusLabel, color: statusColor);
-    // Only a card with something to reveal expands. On every harness today a
-    // plain agent sends neither children (only Claude workflows do) nor output
-    // (only shells do), so its card used to open onto a placeholder that said
-    // progress "remains live" — beside a Done pill too. A command always
-    // expands: "No output yet" and "No output" are facts about it.
-    final hasBody =
-        isCommand ||
-        widget.activity.children.isNotEmpty ||
-        widget.activity.output != null;
-
     return Material(
       type: MaterialType.transparency,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(tokens.radiusMd),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: !hasBody
-          ? ListTile(
-              key: const Key('session-agent-activity-row'),
-              contentPadding: EdgeInsets.zero,
-              leading: leading,
-              title: title,
-              subtitle: subtitle,
-              trailing: trailing,
-            )
-          : ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              backgroundColor: tokens.surface.withValues(alpha: 0),
-              collapsedBackgroundColor: tokens.surface.withValues(alpha: 0),
-              shape: const Border(),
-              collapsedShape: const Border(),
-              leading: leading,
-              title: title,
-              subtitle: subtitle,
-              trailing: trailing,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: usesTouchSizes(context) ? 48 : 40,
+            ),
+            child: Row(
               children: [
-                if (isCommand)
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: SelectableText(
-                      [widget.activity.title, ...details].join('\n'),
-                      style: theme.textTheme.bodySmall,
+                Expanded(
+                  child: !expandable
+                      ? MergeSemantics(child: summary)
+                      : MergeSemantics(
+                          child: Semantics(
+                            button: true,
+                            expanded: open,
+                            child: InkWell(
+                              key: const Key('session-agent-activity-toggle'),
+                              borderRadius: BorderRadius.circular(
+                                tokens.radiusMd,
+                              ),
+                              onTap: () => setState(() => _open = !open),
+                              child: summary,
+                            ),
+                          ),
+                        ),
+                ),
+                if (session != null)
+                  IconButton(
+                    key: const Key('session-agent-activity-open'),
+                    tooltip: l10n.openSession,
+                    onPressed: () => _openSession(session),
+                    style: IconButton.styleFrom(
+                      fixedSize: Size.square(usesTouchSizes(context) ? 40 : 32),
+                      minimumSize: Size.zero,
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                  ),
-                for (final child in widget.activity.children)
-                  ListTile(
-                    dense: true,
-                    leading: Icon(
-                      child.status == 'done'
-                          ? Icons.check_circle_outline
-                          : child.status == 'error'
-                          ? Icons.error_outline
-                          : Icons.pending_outlined,
-                      size: 20,
-                    ),
-                    title: Text(child.title),
-                    subtitle: Text(
-                      [
-                        _activityChildStatus(l10n, child.status),
-                        if (child.elapsedMs case final childElapsed?)
-                          _formatElapsedMilliseconds(childElapsed),
-                      ].join(' · '),
-                    ),
-                  ),
-                if (widget.activity.output case final output?)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    child: CommandOutputBlock(
-                      key: const Key('session-agent-activity-output'),
-                      text: output.text,
-                      truncated: output.truncated,
-                      truncationLabel: l10n.outputEarlierLinesDropped,
-                    ),
-                  ),
-                // Reached only by a command: anything else with no children
-                // and no output is the plain row above. A running command
-                // with nothing on stdout yet is not the same fact as one that
-                // has FINISHED without writing anything.
-                if (widget.activity.children.isEmpty &&
-                    widget.activity.output == null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        running
-                            ? l10n.commandNoOutputYet
-                            : l10n.commandNoOutput,
-                        style: theme.textTheme.bodySmall,
-                      ),
+                    icon: StrokeIcon(
+                      StrokeGlyph.open,
+                      size: 17,
+                      color: tokens.textSecondary,
                     ),
                   ),
               ],
             ),
+          ),
+          if (open)
+            Padding(
+              padding: EdgeInsetsDirectional.fromSTEB(
+                widget.inset + 30,
+                0,
+                widget.inset,
+                10,
+              ),
+              child: _body(context, quiet),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context, TextStyle? quiet) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = context.tokens;
+    final activity = widget.activity;
+    final isCommand = activity.kind == AgentActivityKind.command;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 6,
+      children: [
+        if (isCommand)
+          if (activity.subtitle case final command?)
+            SelectableText(
+              '\$ $command',
+              key: const Key('session-agent-activity-command'),
+              style: TextStyle(
+                fontFamily: kMonoFontFamily,
+                fontSize: 12.5,
+                height: 1.4,
+                color: tokens.textSecondary,
+              ),
+            ),
+        for (final child in activity.children)
+          Row(
+            children: [
+              StrokeIcon(
+                switch (child.status) {
+                  'done' => StrokeGlyph.done,
+                  'error' => StrokeGlyph.failed,
+                  _ => StrokeGlyph.waiting,
+                },
+                size: 15,
+                color: switch (child.status) {
+                  'error' => tokens.statusError,
+                  'running' || 'active' => tokens.statusWorking,
+                  _ => tokens.textTertiary,
+                },
+                semanticLabel: _activityChildStatus(l10n, child.status),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  child.title,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ),
+              if (child.elapsedMs case final elapsed?) ...[
+                const SizedBox(width: 10),
+                Text(_formatElapsedMilliseconds(elapsed), style: quiet),
+              ],
+            ],
+          ),
+        if (activity.output case final output?)
+          CommandOutputBlock(
+            key: const Key('session-agent-activity-output'),
+            text: output.text,
+            truncated: output.truncated,
+            truncationLabel: l10n.outputEarlierLinesDropped,
+          )
+        // Nothing yet is not the same as nothing at all.
+        else if (isCommand)
+          Text(
+            activity.status == AgentActivityStatus.running
+                ? l10n.commandNoOutputYet
+                : l10n.commandNoOutput,
+            style: quiet,
+          ),
+      ],
     );
   }
 }

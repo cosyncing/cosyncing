@@ -5,13 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../../../support/session_detail_page_test_harness.dart';
 
-/// The chat band's ordering, summary and dismissal.
-///
-/// The band used to front whichever item its source list happened to hold
-/// first, which was map insertion order: a finished agent could front two that
-/// were still running, and an idle sweep re-filed a swept subagent behind every
-/// card that had finished meanwhile. The strip only said "+15", and only the
-/// fronted item could be archived.
+/// What is going on beside the conversation: its order and its dismissal.
 void main() {
   SessionWireEvent workingSession({String tool = 'claude'}) => SessionWireEvent(
     info: SessionInfo.fromJson({
@@ -60,22 +54,6 @@ void main() {
 
   Finder row(String key) =>
       find.byKey(ValueKey('session-live-state-row-activity:$key'));
-
-  Future<void> expandBand(WidgetTester tester, String frontKey) async {
-    await tester.tap(
-      find.byKey(ValueKey('session-live-strip-toggle-activity:$frontKey')),
-    );
-    await tester.pumpAndSettle();
-  }
-
-  Future<void> toggleFinished(WidgetTester tester) async {
-    // The expanded band scrolls inside its own capped height.
-    final toggle = find.byKey(const Key('session-live-state-finished-toggle'));
-    await tester.ensureVisible(toggle);
-    await tester.pumpAndSettle();
-    await tester.tap(toggle);
-    await tester.pumpAndSettle();
-  }
 
   /// The shape of the reported screenshot: two finished agents ahead of two
   /// running ones in arrival order, and an idle sweep in between.
@@ -161,32 +139,21 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await expandBand(tester, 'agent:bench');
-    // Opened only so the cards' disappearance below means something: a folded
-    // section builds no cards at all.
-    await toggleFinished(tester);
+    final ended = find.byKey(const ValueKey('session-background-ended'));
+    await tester.tap(ended);
+    await tester.pumpAndSettle();
     expect(row('agent:map'), findsOneWidget);
-    await toggleFinished(tester);
+    await tester.tap(
+      find.byKey(const Key('session-live-state-clear-finished')),
+    );
+    await tester.pumpAndSettle();
 
-    // Clear works from the folded header; it never needs the cards on screen.
     expect(row('agent:map'), findsNothing);
-    final clear = find.byKey(const Key('session-live-state-clear-finished'));
-    await tester.ensureVisible(clear);
+    expect(ended, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('session-background-agents')));
     await tester.pumpAndSettle();
-    await tester.tap(clear);
-    await tester.pumpAndSettle();
-
     expect(row('agent:bench'), findsOneWidget);
     expect(row('agent:review'), findsOneWidget);
-    expect(
-      find.byKey(const Key('session-live-state-finished-header')),
-      findsNothing,
-    );
-    expect(find.text('2 running'), findsOneWidget);
-    expect(
-      find.byKey(const Key('session-live-strip-count-done')),
-      findsNothing,
-    );
     // One write for the whole batch, and it is durable.
     expect(store.saves, 1);
     expect(

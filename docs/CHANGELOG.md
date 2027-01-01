@@ -21,6 +21,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - On a phone, the list of open files shows each file with its folder, a pin and a
   cross. **Close all** leaves pinned files open. The **⋯** behind the tabs is gone:
   what it offered is in the sheet of a tab and of the session.
+- In the phone and browser apps, agents and commands in the background, goals and
+  task lists no longer take a bar above the conversation. They are small buttons right
+  above the message box, one for each kind and only while there is something, as in
+  the desktop app. A tap lists them with their figures and times; an agent's own
+  session is one tap further. What waits for your answer is shown in full.
 
 ### Fixed
 

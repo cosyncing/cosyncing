@@ -127,31 +127,26 @@ void main() {
         );
         expect(
           find.byKey(
-            const ValueKey('session-live-strip-goal:current'),
+            const ValueKey('session-background-goal:current'),
           ),
           findsOneWidget,
         );
         expect(find.text('Obsolete objective'), findsNothing);
         expect(
           find.byKey(
-            const ValueKey('session-live-strip-task-list:plan'),
+            const ValueKey('session-background-task-list:plan'),
           ),
           findsNothing,
         );
-        // The strip counts the band by phase instead of a bare "+1": the
-        // paused goal fronts it, and the finished list is the one done.
-        expect(
-          find.byKey(const Key('session-live-strip-count-paused')),
-          findsOneWidget,
-        );
-        expect(find.text('1 paused'), findsOneWidget);
+        // The goal has a button of its own, the finished list is the one done.
+        expect(find.text('Paused'), findsOneWidget);
         expect(find.text('1 done'), findsOneWidget);
         expect(find.text('Goal state'), findsNothing);
         expect(find.text('Task list state'), findsNothing);
 
         await tester.tap(
           find.byKey(
-            const ValueKey('session-live-strip-goal:current'),
+            const ValueKey('session-background-goal:current'),
           ),
         );
         await tester.pumpAndSettle();
@@ -162,15 +157,13 @@ void main() {
           ),
           findsOneWidget,
         );
-        // The finished checklist is an outcome, so it folds behind the
-        // Finished header while the goal is still live.
+        // The finished checklist is an outcome, which has its own list.
         expect(find.text('Launch checklist'), findsNothing);
-        final finishedToggle = find.byKey(
-          const Key('session-live-state-finished-toggle'),
-        );
-        await tester.ensureVisible(finishedToggle);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
-        await tester.tap(finishedToggle);
+        await tester.tap(
+          find.byKey(const ValueKey('session-background-ended')),
+        );
         await tester.pumpAndSettle();
         expect(
           find.ancestor(
