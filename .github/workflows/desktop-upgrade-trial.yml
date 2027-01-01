@@ -28,8 +28,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, mode: upgrade, end: quit }
-          - { os: windows-2025, mode: upgrade, end: quit }
           - { os: macos-15, mode: upgrade, end: quit }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4

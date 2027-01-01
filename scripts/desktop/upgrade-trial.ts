@@ -200,6 +200,31 @@ try {
     }
     for (const name of ['2-updated-app', '3-reopened']) {
       open('--remote-debugging-port=9333');
+      if (mac) {
+        // An app without an Apple certificate is a new program to macOS after each update, so it asks for the
+        // login password before the app may read its sign-in. Nothing is entered here: the question is refused.
+        await Bun.sleep(8000);
+        await picture(name + '-question');
+        let refused = 0;
+        for (let i = 0; i < 6; i++) {
+          const { code, err } = await run('', ['osascript', '-e', 'tell application "System Events" to tell process "SecurityAgent" to click button "Deny" of window 1']);
+          if (code === 0) refused++;
+          else if (refused) break;
+          else writeFileSync(join(results, name + '-deny.log'), clean(err));
+          await Bun.sleep(2500);
+        }
+        note(name + ': macOS asked, refused', refused > 0, refused);
+        view = await page();
+        await Bun.sleep(6000);
+        await view.shot(name); await picture(name + '-screen');
+        const listed = await view.run(servers) as unknown[][];
+        note(name + ': opens without the sign-in, server kept', listed?.length === 1 && listed[0]![1] === (before as unknown[][])[0]![1], { listed, text: clean(await view.text()).slice(0, 300) });
+        note(name + ': settings kept', (await view.run("localStorage.getItem('upgrade-trial')")) === 'kept');
+        const about = await view.run('window.workspace.release.version');
+        note(name + ': version', about === (process.env.TRIAL_PLACED || to), about);
+        await end(view);
+        continue;
+      }
       view = await page();
       const began = Date.now();
       await until('connection', () => connected(view), 60).catch(() => 0);
