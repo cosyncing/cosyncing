@@ -109,6 +109,9 @@ function taskActivity(part: any, historical: boolean): AgentMessage | undefined 
   const status = String(state.status ?? 'pending');
   if (!['running', 'completed', 'error'].includes(status)) return undefined;
   const input = state.input ?? {};
+  // A live tool part carries its times in its state.
+  const start = Number(state.time?.start) || undefined;
+  const end = Number(state.time?.end) || undefined;
   return {
     type: 'agent-activity',
     key: `agent:${part.callID ?? part.id}`,
@@ -116,7 +119,8 @@ function taskActivity(part: any, historical: boolean): AgentMessage | undefined 
     title: String(input.description ?? firstLine(input.prompt) ?? 'Subagent task').trim(),
     ...(input.subagent_type ? { subtitle: String(input.subagent_type) } : {}),
     status: status === 'completed' ? 'done' : status === 'error' ? 'error' : 'running',
-    elapsedMs: elapsedMs(part),
+    elapsedMs: start && end && end >= start ? end - start : elapsedMs(part),
+    ...(start ? { startedAtMs: start } : {}),
     agentsDone: status === 'running' ? 0 : 1,
     agentsTotal: 1,
   };

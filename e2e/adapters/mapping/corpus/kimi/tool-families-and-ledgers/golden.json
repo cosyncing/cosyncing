@@ -30,7 +30,7 @@
     {"type":"notice","message":"[warning] Background bash failed — it failed. (task bash-unknown0)"},
     {"type":"notice","message":"not a notification envelope at all"},
     {"type":"tool-result","callId":"c_agent","toolName":"","toolClass":"execute","result":"agent_id: agent-0\n\nFound 3 callers."},
-    {"type":"agent-activity","key":"agent:c_agent","kind":"subagent","title":"Find callers","subtitle":"explore","status":"done","elapsedMs":750000,"agentsDone":1,"agentsTotal":1}
+    {"type":"agent-activity","key":"agent:c_agent","kind":"subagent","title":"Find callers","subtitle":"explore","status":"done","elapsedMs":750000,"startedAtMs":1787133600000,"agentsDone":1,"agentsTotal":1}
   ],
   "replay": [
     {"type":"user-message","text":"do the work","key":"kimi:m_u:0"},
@@ -61,6 +61,6 @@
     {"type":"notice","message":"[warning] Background bash failed — it failed. (task bash-unknown0)"},
     {"type":"notice","message":"not a notification envelope at all"},
     {"type":"tool-result","callId":"c_agent","toolName":"","toolClass":"execute","result":"agent_id: agent-0\n\nFound 3 callers."},
-    {"type":"agent-activity","key":"agent:c_agent","kind":"subagent","title":"Find callers","subtitle":"explore","status":"done","elapsedMs":750000,"agentsDone":1,"agentsTotal":1}
+    {"type":"agent-activity","key":"agent:c_agent","kind":"subagent","title":"Find callers","subtitle":"explore","status":"done","elapsedMs":750000,"startedAtMs":1787133600000,"agentsDone":1,"agentsTotal":1}
   ]
 }

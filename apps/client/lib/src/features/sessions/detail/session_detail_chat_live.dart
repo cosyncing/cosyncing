@@ -642,8 +642,11 @@ List<_LiveStateItem> _orderLiveStateItems(List<_LiveStateItem> items) {
 
   int compareWithinRank(_LiveStateItem a, _LiveStateItem b) {
     if (a.isFinished) {
-      // Newest outcome first. An item without an ordinal (a finished task
-      // list) follows the activities that have one.
+      // Newest outcome first. The order of arrival stands in where no end is
+      // known: a session just opened gets its outcomes in any order. An item
+      // with neither (a finished task list) comes last.
+      final ended = nullsLast(_endedAt(a), _endedAt(b), descending: true);
+      if (ended != 0) return ended;
       return nullsLast(a.order?.ended, b.order?.ended, descending: true);
     }
     final started = nullsLast(a.startedAtMs, b.startedAtMs);
@@ -664,6 +667,11 @@ List<_LiveStateItem> _orderLiveStateItems(List<_LiveStateItem> items) {
       });
   return [for (final entry in indexed) entry.$2];
 }
+
+int? _endedAt(_LiveStateItem item) => switch (item.value) {
+  final AgentActivitySnapshot activity => activity.endedAtMs,
+  _ => null,
+};
 
 /// Whether an item is a shell command rather than an agent.
 bool _isBackgroundCommand(_LiveStateItem item) {

@@ -5,7 +5,6 @@ import type { Pin } from '@cosyncing/broker-client';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import { project, sessionKey, type RosterNode } from '@cosyncing/client-core';
 import { Busy } from './common';
-import { elapsed } from './counts';
 import type { Density } from './preferences';
 import { t, tr } from './i18n';
 import { span, type Criteria } from './filters';
@@ -52,8 +51,8 @@ export function lastActive(timestamp: number | undefined, now: number) {
   if (!Number.isFinite(date.getTime())) return null;
   const minutes = Math.floor((now - timestamp) / 60000);
   const locale = document.documentElement.lang;
-  const text = minutes < 1 ? tr('newSessionStartNow') : minutes < 60 ? elapsed(minutes * 60000) :
-    minutes < 1440 ? elapsed(Math.floor(minutes / 60) * 3600000) :
+  const text = minutes < 1 ? tr('newSessionStartNow') : minutes < 60 ? tr('sessionRosterMinutesAgo', { count: minutes }) :
+    minutes < 1440 ? tr('sessionRosterHoursAgo', { count: Math.floor(minutes / 60) }) :
     date.toLocaleDateString(locale, minutes < 10080 ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
   return <time dateTime={date.toISOString()} title={date.toLocaleString(locale)}>{text}</time>;
 }

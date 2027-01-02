@@ -443,7 +443,7 @@ nav>.search {position:relative}
 .phase:is(.needs-input,.paused) {color:var(--amber)}
 .live-panel {position:absolute;z-index:5;bottom:calc(100% + 6px);width:min(600px,100%);max-height:min(440px,58cqb);overflow:auto;padding:5px;
   border:1px solid var(--line);border-radius:11px;background:var(--surface);box-shadow:var(--shadow)}
-.live-panel .phase:is(.running,.done) {display:none}
+.live-panel .phase:is(.running,.done):not(.dated) {display:none}
 .live-ask {max-height:45cqb;overflow:auto;margin-top:6px;padding:5px;border:1px solid var(--border);border-radius:11px;background:var(--surface)}
 .live-row {display:flex;align-items:center}
 .live-row>:first-child {flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:34px;padding:5px 9px;font-size:inherit;white-space:nowrap;border-radius:7px}

@@ -1458,7 +1458,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await work('commands').click();
       await card('Run the browser tests').getByText('imports a Shopify file').waitFor();
       await work('ended').click();
-      expect(await card('Type-check the workspace').innerText()).toContain('Failed');
+      // When it ended stands with how it ended, and both ends in full behind it.
+      const outcome = card('Type-check the workspace').getByText(/^Failed · .*\d+:\d\d [AP]M$/);
+      expect(await outcome.getAttribute('title')).toMatch(/^Started: .+\nFinished: .+/);
       await capture('background-work-open');
       await page.keyboard.press('Escape');
       await card('Type-check the workspace').waitFor({ state: 'hidden' });

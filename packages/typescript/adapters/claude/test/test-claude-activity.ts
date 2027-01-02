@@ -100,6 +100,7 @@ writeFileSync(
     runId: 'wf_done01',
     workflowName: 'review-changes',
     status: 'completed',
+    startTime: 1_781_600_000_000,
     durationMs: 377253,
     totalTokens: 264463,
     totalToolCalls: 95,
@@ -257,6 +258,7 @@ const D2 = byKey.get('wf:wf_done02');
 check('completed workflow title PREFERS wf.summary (Dynamic-workflow render)', D2?.title === 'Confirm the Claude adapter emits everything the shipped renderer consumes', D2?.title);
 check('completed workflow without summary FALLS BACK to workflowName', D?.title === 'review-changes', D?.title);
 check('completed workflow elapsed from durationMs', D2?.elapsedMs === 247389, String(D2?.elapsedMs));
+check('completed workflow carries its start, so its end is known', D?.startedAtMs === 1_781_600_000_000 && D?.elapsedMs === 377253, `${D?.startedAtMs} + ${D?.elapsedMs}`);
 
 const L = byKey.get('wf:wf_live01');
 check('live workflow emitted from journal (no top-level json)', !!L && L.kind === 'workflow' && L.status === 'running');

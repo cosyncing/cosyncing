@@ -7607,6 +7607,7 @@ function subagentActivity(s: SubagentState, status: SubagentActivity['status'], 
     subtitle: s.agentType,
     status,
     elapsedMs,
+    startedAtMs: s.spawnTs,
     agentsTotal: 1,
     agentsDone: status === 'done' ? 1 : 0,
   };

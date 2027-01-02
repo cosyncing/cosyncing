@@ -306,6 +306,7 @@ class _AgentActivityCardState extends ConsumerState<_AgentActivityCard> {
     final running = activity.status == AgentActivityStatus.running;
     final failed = activity.status == AgentActivityStatus.error;
     final isCommand = activity.kind == AgentActivityKind.command;
+    final endedAt = activity.endedAtMs;
     final tokenFigure = activity.tokens?.input ?? activity.tokens?.output;
     final facts = [
       if (!isCommand) ?activity.subtitle,
@@ -369,23 +370,39 @@ class _AgentActivityCardState extends ConsumerState<_AgentActivityCard> {
             ),
           ),
           const SizedBox(width: 10),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (!running)
-                Text(
-                  failed ? l10n.failed : l10n.done,
-                  key: const Key('session-agent-activity-outcome'),
-                  style: quiet?.copyWith(color: failed ? color : null),
-                ),
-              if (_elapsed case final elapsed?)
-                Text(
-                  elapsed,
-                  key: const Key('session-agent-activity-elapsed'),
-                  style: quiet,
-                ),
-            ],
+          ConstrainedBox(
+            // Large text wraps here before it crowds out the name.
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width * 0.4,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (!running)
+                  Tooltip(
+                    message: endedAt == null
+                        ? ''
+                        : _formatPeriod(context, activity.startedAtMs, endedAt),
+                    excludeFromSemantics: true,
+                    child: Text(
+                      [
+                        if (failed) l10n.failed else l10n.done,
+                        if (endedAt != null) _formatTurnClock(context, endedAt),
+                      ].join(' · '),
+                      key: const Key('session-agent-activity-outcome'),
+                      textAlign: TextAlign.end,
+                      style: quiet?.copyWith(color: failed ? color : null),
+                    ),
+                  ),
+                if (_elapsed case final elapsed?)
+                  Text(
+                    elapsed,
+                    key: const Key('session-agent-activity-elapsed'),
+                    style: quiet,
+                  ),
+              ],
+            ),
           ),
           if (expandable) ...[
             const SizedBox(width: 6),

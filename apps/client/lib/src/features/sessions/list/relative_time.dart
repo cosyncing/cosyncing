@@ -28,7 +28,7 @@ String relativeTimeLabel(
 }
 
 /// [relativeTimeLabel] at the end of a row, where one glance has to do:
-/// `6m`, `2h`, `Dec 20`.
+/// `6m ago`, `2h ago`, `Dec 20`.
 String shortTimeLabel(
   BuildContext context,
   AppLocalizations l10n,
@@ -39,13 +39,13 @@ String shortTimeLabel(
   final difference = now.difference(timestamp);
   if (difference.inMinutes < 1) return l10n.sessionRosterTimeNow;
   if (difference.inMinutes < 60) {
-    return l10n.sessionRosterTimeMinutes(difference.inMinutes);
+    return l10n.sessionRosterMinutesAgo(difference.inMinutes);
   }
   if (difference.inHours < 24) {
-    return l10n.sessionRosterTimeHours(difference.inHours);
+    return l10n.sessionRosterHoursAgo(difference.inHours);
   }
   if (difference.inDays < 7) {
-    return l10n.sessionRosterTimeDays(difference.inDays);
+    return l10n.sessionRosterDaysAgo(difference.inDays);
   }
   return DateFormat.MMMd(
     Localizations.localeOf(context).toLanguageTag(),
