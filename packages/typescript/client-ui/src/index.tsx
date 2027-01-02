@@ -939,7 +939,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     [listed, sessions, recentLineage, showHidden]);
   const rosterRows = useMemo(() => filterRows(lineage, { hidden: showHidden, background, ide }, filter), [lineage, showHidden, background, ide, filter]);
   const finished = useMemo(() => unreadCompletions(events), [events]);
-  const { groups, kept, pinned: places } = useMemo(() => groupRoster(lineage, { hidden: showHidden, background, ide }, filter, criteria, pins),
+  const { groups, kept, unfolded, pinned: places } = useMemo(() => groupRoster(lineage, { hidden: showHidden, background, ide }, filter, criteria, pins),
     [filter, showHidden, lineage, background, ide, criteria, pins]);
   const sessionActions: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...places.values(), ...groups.values()].flatMap(group =>
     group.filter(node => kept.has(node)).map(({ session: s, key, status }) => ({
@@ -1062,7 +1062,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const heading = <div className="section-label"><small>{t('Projects')}</small>{preview && <small role="status">{t(reachable === false ? 'Offline' : 'Updating')}</small>}
     {!criteria.since && <button className="range" aria-pressed={older} onClick={() => showOlder(!older)}>
       {older && loadingFull ? t('Loading…') : older ? t('All sessions') : t('Last 7 days')}</button>}</div>;
-  const roster = useMemo(() => <SessionList groups={groups} kept={kept} pinned={places} pins={pins} pin={authorized ? pin : undefined} heading={heading}
+  const roster = useMemo(() => <SessionList groups={groups} unfolded={unfolded} pinned={places} pins={pins} pin={authorized ? pin : undefined} heading={heading}
     settled={!!full && full.complete !== false} unread={finished} folded={folded} fold={fold} filter={filtered ? JSON.stringify([filter, criteria]) : filter}
     selected={page ? undefined : active} visible={panes.filter(p => boxes.has(p.id) && !pageOf(p.active)).map(p => p.active)}
     open={(key, beside) => {
@@ -1072,7 +1072,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     }} lift={(e, key) => lift(e, panes.find(p => p.tabs.includes(key)) ?? focused, key)} settle={settle}
     menu={(on, x, y) => context({ ...on, x, y, pane: panes.find(p => p.tabs.includes(on.key))?.id ?? focused.id, roster: true })} create={authorized ? launch : undefined} density={density} scale={scale} empty={emptyList}
     loading={loading || expanded && loadingFull}/>,
-    [groups, kept, places, pins, keepsPins, authorized, full, older, preview, reachable, finished, folded, page, layout, size, filter, density, scale, criteria, expanded, loadingFull, loading, emptyList, locale]);
+    [groups, unfolded, places, pins, keepsPins, authorized, full, older, preview, reachable, finished, folded, page, layout, size, filter, density, scale, criteria, expanded, loadingFull, loading, emptyList, locale]);
   const sidebar = narrow ? drawer : !layout.collapsed;
   const targets = aggregate ? accounts : [account];
   const scope = multi && <div className="segments scope">{[false, true].map(value =>
