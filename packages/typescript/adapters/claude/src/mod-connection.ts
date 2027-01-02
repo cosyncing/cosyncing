@@ -46,7 +46,7 @@ import type {
   Unsubscribe,
 } from '@cosyncing/adapter-api';
 import { STEERING_MESSAGE_EVENT } from '@cosyncing/adapter-api';
-import { CLAUDE_HELD_NOTE_KEY_PREFIX, ClaudeObserveConnection } from './implementation.ts';
+import { CLAUDE_HELD_NOTE_KEY_PREFIX, ClaudeObserveConnection, withStagedFiles } from './implementation.ts';
 import {
   claudeModCommandRefusal,
   type ClaudeModCardNote,
@@ -418,26 +418,19 @@ export class ClaudeModConnection implements SessionConnection {
     return `mod-cmd-${Date.now().toString(36)}-${requestSeq.toString(36)}`;
   }
 
-  /** Hand one command to the mod, and say so when it cannot go. */
-  private deliver(command: ClaudeModCommand): { ok: boolean; code?: string } {
+  /** Hand one command to the mod, and answer why when it cannot go. */
+  private refusal(command: ClaudeModCommand): string | undefined {
     // After the mod is gone the broker's queue still exists and still expires, so a command pushed
     // into it would report success and then vanish. The registry refuses a stale row too, but by
     // then the write has already been accepted somewhere; refusing here is the difference between
     // saying "not sent" and forwarding it into a dead-letter box.
     if (this.modGone) {
-      this.fan({
-        type: 'error',
-        message: 'This session is mirrored read-only right now: the cosyncing mod in its terminal '
-          + 'has stopped reporting. Nothing was sent. Open Claude in that terminal and the sync '
-          + 'comes back on its own.',
-      });
-      return { ok: false, code: 'stale_registration' };
+      return 'This session is mirrored read-only right now: the cosyncing mod in its terminal '
+        + 'has stopped reporting. Nothing was sent. Open Claude in that terminal and the sync '
+        + 'comes back on its own.';
     }
     const result = this.options.send(command);
-    if (!result.ok) {
-      this.fan({ type: 'error', message: claudeModCommandRefusal(result.code) });
-    }
-    return result;
+    return result.ok ? undefined : claudeModCommandRefusal(result.code);
   }
 
   async getHistory(): Promise<AgentMessage[]> {
@@ -533,8 +526,10 @@ export class ClaudeModConnection implements SessionConnection {
   }
 
   async sendPrompt(input: PromptInput): Promise<void> {
-    const text = typeof input.text === 'string' ? input.text : '';
-    if (!text.trim()) return;
+    const text = withStagedFiles(typeof input.text === 'string' ? input.text : '', input.files, this.info.cwd);
+    // Whatever returns from here is acknowledged to the app as sent, so what does not go out throws.
+    if (input.images?.length) throw new Error('A Claude terminal takes images as attached files only.');
+    if (!text.trim()) throw new Error('There is nothing to send in this message.');
     // Mid-turn means steering, but only once the app can show what steering leaves behind, and
     // only while a turn is genuinely running. A turn that has ended takes this as an ordinary
     // prompt, which Claude reads at its next input boundary; `session.append` into an idle session
@@ -550,8 +545,11 @@ export class ClaudeModConnection implements SessionConnection {
     if (input.clientMessageId) {
       remember(this.sends, requestId, { clientKey: input.clientMessageId, text: text.trim(), sentAt: queuedAt });
     }
-    const result = this.deliver({ requestId, ...outgoing, queuedAt });
-    if (!result.ok) this.sends.delete(requestId);
+    const refusal = this.refusal({ requestId, ...outgoing, queuedAt });
+    if (refusal) {
+      this.sends.delete(requestId);
+      throw new Error(refusal);
+    }
   }
 
   /**
@@ -744,11 +742,12 @@ export class ClaudeModConnection implements SessionConnection {
       });
       return;
     }
-    this.deliver({
+    const refusal = this.refusal({
       requestId: this.nextRequestId(),
       op: 'abort',
       queuedAt: Date.now(),
     });
+    if (refusal) this.fan({ type: 'error', message: refusal });
   }
 
   /**

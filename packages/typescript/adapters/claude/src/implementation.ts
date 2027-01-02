@@ -3024,24 +3024,7 @@ export class ClaudeLiveConnection implements SessionConnection {
   async sendPrompt(input: PromptInput): Promise<void> {
     this.ensureSock();
     this.applyModelEffortSwitch(input);
-    let text = String(input.text ?? '');
-    if (input.files?.length) {
-      const cwd = this.info.cwd;
-      if (!cwd) throw new Error('Claude attachment delivery requires a workspace.');
-      const inbox = resolve(cwd, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox');
-      const refs = input.files.map((file) => {
-        if (!file.brokerPath) {
-          throw new Error('Claude live attachment is missing its broker path.');
-        }
-        const brokerPath = resolve(file.brokerPath);
-        if (dirname(brokerPath) !== inbox || !existsSync(brokerPath)) {
-          throw new Error('Claude rejected an untrusted broker attachment path.');
-        }
-        return `- ${file.name} (${file.mimeType}) -> \`${brokerPath}\``;
-      });
-      const note = `Attached file(s) — read them from these paths:\n${refs.join('\n')}`;
-      text = text.trim() ? `${text}\n\n${note}` : note;
-    }
+    const text = withStagedFiles(String(input.text ?? ''), input.files, this.info.cwd);
     // No clientMessageId use: the echo surfaces on the composed observe tail, written by Claude Code
     // itself with no id handle for this send — it stays unstamped (client legacy reconcile applies).
     if (!this.write({ type: 'prompt', text })) {
@@ -5671,6 +5654,26 @@ function mapAbsorbedDelivery(ln: any, queuedSends?: ClaudeQueuedSends): ClaudeWa
   }
   if (uuid) queuedSends?.byUuid.set(uuid, key);
   return { type: 'user-message', text, key, steeringId, ...(sentAt !== undefined ? { sentAt } : {}) };
+}
+
+/** The prompt text with the files the broker staged for it, named by path: a terminal Claude reads
+ *  them itself. Only a file in this workspace's own inbox is named. */
+export function withStagedFiles(text: string, files: PromptInput['files'], cwd: string | undefined): string {
+  if (!files?.length) return text;
+  if (!cwd) throw new Error('Claude attachment delivery requires a workspace.');
+  const inbox = resolve(cwd, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox');
+  const refs = files.map((file) => {
+    if (!file.brokerPath) {
+      throw new Error('Claude live attachment is missing its broker path.');
+    }
+    const brokerPath = resolve(file.brokerPath);
+    if (dirname(brokerPath) !== inbox || !existsSync(brokerPath)) {
+      throw new Error('Claude rejected an untrusted broker attachment path.');
+    }
+    return `- ${file.name} (${file.mimeType}) -> \`${brokerPath}\``;
+  });
+  const note = `Attached file(s) — read them from these paths:\n${refs.join('\n')}`;
+  return text.trim() ? `${text}\n\n${note}` : note;
 }
 
 /** The key of the waiting row a held mod message gets. {@link ClaudeModConnection} reads the row id back. */

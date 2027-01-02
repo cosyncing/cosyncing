@@ -251,16 +251,32 @@ check('synced prompts carry the id of the exact send, in order, and nothing else
     === 'older=,first=send-5,second=send-6,first=send-5,typed-in-the-terminal=', JSON.stringify(rows));
 stopRows();
 
+// The broker acknowledges whatever returns, so a send that did not go out has to throw: the app then
+// keeps the message and its files instead of showing them as sent.
+const refusalOf = (sending: Promise<void>) => sending.then(() => '', (error: Error) => error.message);
 const seen: { type?: string; name?: string; message?: string }[] = [];
 live.subscribe((m: { type?: string; name?: string; message?: string }) => seen.push(m));
 refuseNext = true;
-await live.sendPrompt({ text: 'this will not land' } as never);
-check(
-  'a refused command is said to the user rather than dropped',
-  seen.some((m) => m.type === 'error' && /everything cosyncing can queue/.test(String(m.message))),
-  JSON.stringify(seen),
-);
+const notQueued = await refusalOf(live.sendPrompt({ text: 'this will not land' } as never));
+check('a refused message is refused to the app, with the reason', /everything cosyncing can queue/.test(notQueued), notQueued);
 refuseNext = false;
+
+// Files: the terminal's Claude reads them by path, also when the message has no words.
+const inbox = join(workspace, '.cosyncing', 'inbox');
+mkdirSync(inbox, { recursive: true });
+const shot = { name: 'shot.png', mimeType: 'image/png', data: '', brokerPath: join(inbox, 'shot.png') };
+writeFileSync(shot.brokerPath, 'png');
+await live.sendPrompt({ text: '', files: [shot], clientMessageId: 'send-7' } as never);
+check('a file without words reaches the terminal', sent.at(-1)?.command.op === 'prompt'
+  && String(sent.at(-1)?.command.text).endsWith(`- shot.png (image/png) -> \`${shot.brokerPath}\``), JSON.stringify(sent.at(-1)));
+live.info.status = 'working';
+await live.sendPrompt({ text: 'look at this', files: [shot], clientMessageId: 'send-8' } as never);
+check('a file sent mid-turn goes with its words', sent.at(-1)?.command.op === 'steer'
+  && /^look at this\n\nAttached file/.test(String(sent.at(-1)?.command.text)), JSON.stringify(sent.at(-1)));
+live.info.status = 'idle';
+const beforeForeign = sent.length;
+const foreign = await refusalOf(live.sendPrompt({ text: 'and this', files: [{ ...shot, brokerPath: transcriptPath }] } as never));
+check('a file from outside the inbox is refused, words and all', /untrusted/.test(foreign) && sent.length === beforeForeign, foreign);
 
 
 let stopped = 0;
@@ -299,8 +315,8 @@ check(
 
 
 const beforeClose = sent.length;
-await live.sendPrompt({ text: '   ' } as never);
-check('an empty prompt queues nothing', sent.length === beforeClose, String(sent.length));
+const empty = await refusalOf(live.sendPrompt({ text: '   ' } as never));
+check('an empty prompt queues nothing and is not reported as sent', sent.length === beforeClose && empty !== '', String(sent.length));
 await live.close();
 
 // A live attach with nothing behind it fails OPEN to observe, rather than queueing into a hole.
@@ -352,9 +368,7 @@ check('CX2: the demotion adds no error row: the restated control says it',
 
 // A prompt sent after the loss must not be accepted and then vanish.
 const sentBefore = sent.length;
-let refused = '';
-dying.subscribe((m: Record<string, unknown>) => { if (m.type === 'error') refused = String(m.message); });
-await dying.sendPrompt({ text: 'is anyone there' } as never);
+const refused = await refusalOf(dying.sendPrompt({ text: 'is anyone there' } as never));
 check('a prompt after the mod is gone queues nothing', sent.length === sentBefore, String(sent.length - sentBefore));
 check('and it says so, rather than reporting a send', refused.includes('read-only'), refused.slice(0, 60));
 
