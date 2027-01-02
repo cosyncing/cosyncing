@@ -81,8 +81,11 @@ the first terminal's Claude exits or stops reporting.
 
 In the app, a synced session is marked as live and has no attach action, because
 there is nothing to attach: the terminal already holds the session. A message you
-send while a turn is running appears in the transcript as a steering row, so it
-reads differently from what you typed in the terminal.
+send while a turn is running appears as your own message, at the place where
+Claude took it in. Claude itself is told that such a message came through a
+plugin and not from the keyboard, so it does not take it as your approval of
+something it asked. Answer on the card, or send the message once the turn is
+over.
 
 ## The permission rule
 
@@ -410,8 +413,7 @@ logged instead of being applied to something else.
 - It does not read your prompt text into cosyncing's audit records. The approval
   history keeps the session, the tool, the mode, who answered, and how long it
   took.
-- It does not change how an older app draws two new kinds of transcript row. An
-  app from before this release shows a message you steered into a running turn,
-  and the note that Claude wrote a record type cosyncing does not recognise, as
-  plain event rows. Updating the app draws the first as your own message and
-  keeps the second out of the transcript.
+- It does not change how an older app draws a new kind of transcript row. An app
+  from before this release shows the note that Claude wrote a record type
+  cosyncing does not recognise as a plain event row. Updating the app keeps it
+  out of the transcript.

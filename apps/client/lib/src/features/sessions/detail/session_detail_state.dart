@@ -2960,6 +2960,7 @@ final class SessionOptimisticPrompt {
     this.deliveredMessageKey,
     this.queuedMessageKey,
     this.priorRun,
+    this.fileNames = const [],
     this.accepted = false,
     this.beforeWindow = false,
   });
@@ -2976,6 +2977,7 @@ final class SessionOptimisticPrompt {
        queued = true,
        queuedMessageKey = key,
        deliveredMessageKey = null,
+       fileNames = const [],
        accepted = false,
        beforeWindow = false;
 
@@ -2987,6 +2989,9 @@ final class SessionOptimisticPrompt {
 
   /// Exact user-entered prompt text.
   final String text;
+
+  /// Names of the files sent with it, for a message that may be only files.
+  final List<String> fileNames;
 
   /// Local send timestamp in epoch milliseconds.
   final int sentAt;
@@ -3037,6 +3042,7 @@ final class SessionOptimisticPrompt {
       SessionOptimisticPrompt(
         clientMessageId: clientMessageId,
         text: text,
+        fileNames: fileNames,
         sentAt: sentAt,
         queued: queued,
         anchorMessageKey: anchorMessageKey,
@@ -3083,6 +3089,7 @@ final class SessionOptimisticPrompt {
   }) => SessionOptimisticPrompt(
     clientMessageId: clientMessageId,
     text: text,
+    fileNames: fileNames,
     sentAt: sentAt,
     queued: queued,
     anchorMessageKey: anchorMessageKey,
@@ -3121,6 +3128,7 @@ final class SessionOptimisticPrompt {
   }) => SessionOptimisticPrompt(
     clientMessageId: clientMessageId,
     text: text,
+    fileNames: fileNames,
     sentAt: sentAt,
     queued: queued || waiting,
     anchorMessageKey: anchorMessageKey,
@@ -3143,6 +3151,7 @@ final class SessionOptimisticPrompt {
     'key': 'optimistic:$clientMessageId',
     'clientKey': clientMessageId,
     'text': text,
+    if (fileNames.isNotEmpty) kOptimisticFileNames: fileNames,
     'sentAt': sentAt,
     if (queued) 'queued': true,
   });

@@ -401,8 +401,9 @@ void main() {
     helper.updated = true;
     app = await f.restart();
     await app.go(updatesRoute);
-    await app.tapKey('updates-continue');
+    // The app that runs now is the one this attempt was to install.
     await app.waitFor(find.textContaining(en.updatesSucceeded));
+    expect(key('updates-continue'), findsNothing);
     expect(helper.arms, 3);
     expect(quits, 3);
     expect(helper.jobs.length, 2);
@@ -856,7 +857,6 @@ void main() {
     expect(desk.applies.length, 1);
     helper.updated = true;
     app = await f.restart(initialLocation: updatesRoute);
-    await app.tapKey('updates-continue');
     await app.pumpUntil(
       () => find.textContaining(en.updatesSucceeded).evaluate().length == 2,
       reason: 'both component results remain successful after reopening',
@@ -1014,6 +1014,50 @@ void main() {
       expect(desk.applies.length, 1);
     },
   );
+
+  featureTest('an attempt that stopped here ends once its server runs that '
+      'version, and is forgotten once the server runs a newer one', (f) async {
+    final studio = f.network.add('http://studio.test:7734');
+    final desk = UpdateDesk(studio, now: f.now)..losePreparationResponse = true;
+    await f.storage.seedServer(studio, ownerToken: 'owner');
+    var app = await f.launch(
+      initialLocation: updatesRoute,
+      viewport: FeatureViewport.phoneTall,
+      overrides: [clientIsWebProvider.overrideWithValue(true)],
+    );
+    await app.pumpUntil(
+      () =>
+          key('updates-review').evaluate().isNotEmpty &&
+          app.tester.widget<FilledButton>(key('updates-review')).onPressed !=
+              null,
+      reason: 'the active server has an actionable update',
+    );
+    await app.tapKey('updates-review');
+    await app.tapKey('updates-ack-server-will-disconnect');
+    await app.tapKey('updates-apply');
+    await app.waitFor(key('updates-continue'));
+    expect(find.text(en.updatesDetails), findsOneWidget);
+
+    // Somebody updated the server on its own computer.
+    desk
+      ..installed = '2.0.0'
+      ..updateAvailable = false;
+    app = await f.restart();
+    await app.go(updatesRoute);
+    await app.waitFor(find.textContaining(en.updatesSucceeded));
+    expect(find.text(en.updatesLastUpdate), findsOneWidget);
+    expect(key('updates-continue'), findsNothing);
+    expect(find.text(en.updatesDetails), findsNothing);
+
+    desk.installed = '2.1.0';
+    app = await f.restart();
+    await app.go(updatesRoute);
+    await app.pumpUntil(
+      () => find.text(en.updatesLastUpdate).evaluate().isEmpty,
+      reason: 'the attempt says nothing about the server any more',
+    );
+    expect(desk.applies, isEmpty);
+  });
 
   featureTest(
     'a paired device can install without a separate permission request',

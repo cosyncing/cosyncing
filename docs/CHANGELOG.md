@@ -21,6 +21,20 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- Files sent to a Claude session that runs in a terminal were lost without a word, and a
+  file sent without text stood in the app as an empty queued message. They now reach
+  Claude as in every other session. A message that could not be handed over is no longer
+  reported as sent.
+- A message you send to a synced Claude session while it works now stands in the
+  conversation as your own message, where Claude took it in. It was a small row among
+  the tool steps, easy to miss. This needs the new server.
+- Files sent with a message show as small chips with their names, also while the message
+  waits. The phone app showed the text that lists their paths, or an empty bubble for a
+  message with only files. The desktop app showed that text for Claude and Codex.
+- **Updates** kept showing the error of an old attempt after the update had been made
+  some other way, for example with `cosy update`, and offered no new one until you
+  cancelled it. The attempt now ends by itself once the server or app runs that
+  version, and is forgotten once it runs a newer one.
 - In the phone app, the one-time card that offers notifications no longer stands on
   black, and it makes way while you type instead of leaving a gap under the message
   box.

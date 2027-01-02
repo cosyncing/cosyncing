@@ -652,6 +652,20 @@ void main() {
           'mimeType': 'application/pdf',
           'userMessageKey': 'u3',
         }),
+        // Files handed over by path, as the adapters write them, the second
+        // one while a turn runs.
+        userRow(
+          'And these\n\nAttached file(s) - read them from these paths:\n'
+          '- plan (1).md (text/markdown) -> `/work/.cosyncing/inbox/plan.md`\n'
+          '- b.csv (text/csv) -> `/work/.cosyncing/inbox/b.csv`',
+          key: 'u4',
+        ),
+        userRow(
+          'Attached file(s) — read them from these paths:\n'
+          '- late.png (image/png) → `/work/.cosyncing/inbox/late.png`',
+          key: 'note:n1',
+          extra: {'steeringId': 'n1'},
+        ),
       ]);
       expect(find.byKey(const Key('user-attachment-image')), findsOneWidget);
       final width = app.tester.getSize(find.byType(Scaffold).first).width;
@@ -664,6 +678,11 @@ void main() {
       expect(find.text('spec.pdf'), findsOneWidget);
       expect(find.text('2 KB'), findsOneWidget);
       expect(find.text('only.pdf'), findsOneWidget);
+      expect(find.text('And these'), findsOneWidget);
+      for (final name in ['plan (1).md', 'b.csv', 'late.png']) {
+        expect(find.text(name), findsOneWidget);
+      }
+      expect(find.textContaining('Attached file(s)'), findsNothing);
       expect(inside(app.transcriptView, find.text('')), findsNothing);
     });
 

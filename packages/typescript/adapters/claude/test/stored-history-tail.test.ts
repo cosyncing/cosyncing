@@ -137,9 +137,9 @@ test('stored terminal queue is transient and delivery follows the intervening wo
     note('taken', { content: ['use the staging host'], sentAs: 'system' });
     note('kept', { content: [], heldContent: ['and tag it'] });
     const steered = await read();
-    const steer = steered.rows.find((m) => m.type === 'event' && m.name === 'steering.message');
-    assert(steer?.type === 'event');
-    assert.deepEqual(steer.payload, { text: 'use the staging host', source: 'cosyncing-claude', key: 'taken' });
+    const steer = steered.rows.find((m) => m.type === 'user-message' && m.steeringId === 'taken');
+    assert(steer?.type === 'user-message');
+    assert.deepEqual([steer.text, steer.turnId, Boolean(steer.queued)], ['use the staging host', 'auto', false]);
     const kept = steered.rows.at(-1);
     assert(kept?.type === 'user-message' && kept.queued && kept.text === 'and tag it');
     assert.equal(steered.stable, steered.rows.length - 1);

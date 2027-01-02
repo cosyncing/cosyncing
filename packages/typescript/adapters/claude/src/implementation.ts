@@ -121,7 +121,6 @@ import {
   readRegularFileSync,
   resolveInvocation,
   spawnResolvedInvocation,
-  STEERING_MESSAGE_EVENT,
   PEER_MESSAGE_EVENT,
   PEER_MESSAGE_BODY_MAX_UNITS,
   boundContextBody,
@@ -2798,7 +2797,6 @@ export class ClaudeObserveConnection implements SessionConnection {
     this.queuedSends.pending.length = 0;
     this.queuedSends.byUuid.clear();
     this.queuedSends.seenSteers?.clear();
-    this.queuedSends.heldNotes?.clear();
     this.blockOrdinals.next.clear();
     this.blockOrdinals.byUuid.clear();
     this.resolvedToolUseIds.clear();
@@ -3024,24 +3022,7 @@ export class ClaudeLiveConnection implements SessionConnection {
   async sendPrompt(input: PromptInput): Promise<void> {
     this.ensureSock();
     this.applyModelEffortSwitch(input);
-    let text = String(input.text ?? '');
-    if (input.files?.length) {
-      const cwd = this.info.cwd;
-      if (!cwd) throw new Error('Claude attachment delivery requires a workspace.');
-      const inbox = resolve(cwd, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox');
-      const refs = input.files.map((file) => {
-        if (!file.brokerPath) {
-          throw new Error('Claude live attachment is missing its broker path.');
-        }
-        const brokerPath = resolve(file.brokerPath);
-        if (dirname(brokerPath) !== inbox || !existsSync(brokerPath)) {
-          throw new Error('Claude rejected an untrusted broker attachment path.');
-        }
-        return `- ${file.name} (${file.mimeType}) -> \`${brokerPath}\``;
-      });
-      const note = `Attached file(s) — read them from these paths:\n${refs.join('\n')}`;
-      text = text.trim() ? `${text}\n\n${note}` : note;
-    }
+    const text = withStagedFiles(String(input.text ?? ''), input.files, this.info.cwd);
     // No clientMessageId use: the echo surfaces on the composed observe tail, written by Claude Code
     // itself with no id handle for this send — it stays unstamped (client legacy reconcile applies).
     if (!this.write({ type: 'prompt', text })) {
@@ -5317,7 +5298,6 @@ export class ClaudeResumeConnection implements SessionConnection {
     this.queuedSends.pending.length = 0;
     this.queuedSends.byUuid.clear();
     this.queuedSends.seenSteers?.clear();
-    this.queuedSends.heldNotes?.clear();
   }
 
   private killProc(): void {
@@ -5584,8 +5564,6 @@ export type ClaudeQueuedSends = {
   byUuid: Map<string, string>;
   // One set per reader. Live and replay share bindings, never emission state.
   seenSteers?: Set<string>;
-  /** Mod messages Claude is still holding back, by the row id their delivery repeats. */
-  heldNotes?: Set<string>;
   onDropped?: (key: string) => void;
 };
 export function newClaudeQueuedSends(): ClaudeQueuedSends {
@@ -5673,16 +5651,38 @@ function mapAbsorbedDelivery(ln: any, queuedSends?: ClaudeQueuedSends): ClaudeWa
   return { type: 'user-message', text, key, steeringId, ...(sentAt !== undefined ? { sentAt } : {}) };
 }
 
-/** The key of the waiting row a held mod message gets. {@link ClaudeModConnection} reads the row id back. */
-export const CLAUDE_HELD_NOTE_KEY_PREFIX = 'note:';
+/** The prompt text with the files the broker staged for it, named by path: a terminal Claude reads
+ *  them itself. Only a file in this workspace's own inbox is named. */
+export function withStagedFiles(text: string, files: PromptInput['files'], cwd: string | undefined): string {
+  if (!files?.length) return text;
+  if (!cwd) throw new Error('Claude attachment delivery requires a workspace.');
+  const inbox = resolve(cwd, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox');
+  const refs = files.map((file) => {
+    if (!file.brokerPath) {
+      throw new Error('Claude live attachment is missing its broker path.');
+    }
+    const brokerPath = resolve(file.brokerPath);
+    if (dirname(brokerPath) !== inbox || !existsSync(brokerPath)) {
+      throw new Error('Claude rejected an untrusted broker attachment path.');
+    }
+    return `- ${file.name} (${file.mimeType}) -> \`${brokerPath}\``;
+  });
+  const note = `Attached file(s) — read them from these paths:\n${refs.join('\n')}`;
+  return text.trim() ? `${text}\n\n${note}` : note;
+}
+
+/** The key of the row a mod message gets. {@link ClaudeModConnection} reads the row id back. */
+export const CLAUDE_MOD_NOTE_KEY_PREFIX = 'note:';
 
 /**
  * A message the mod appended to the session, as Claude Code records it (measured on 2.1.330 to
  * 2.1.358): not a user row but a `plugin_note` attachment naming the plugin, with the words in
  * `content` and the id `$.session.append` returned in `rowUuid`.
  *
- * Usually the note is written where Claude took the words in, inside the running turn. It is then a
- * steering event, the same as the `isMeta` user row older builds wrote ({@link claudeModSteeringText}).
+ * Only the app sends through the mod, so the words are the user's own and the row is a user message.
+ * Usually the note is written where Claude took them in, inside the running turn: `steeringId` says
+ * that the message belongs there and opens no turn. Older builds wrote an `isMeta` user row instead
+ * ({@link claudeModSteeringText}), which becomes the same message.
  *
  * When the turn ended before Claude could take them in, the note is written with an empty `content`
  * and the words in `heldContent`, and Claude keeps them for the next turn. That message is still
@@ -5698,17 +5698,14 @@ function mapModNote(ln: any, queuedSends?: ClaudeQueuedSends): AgentMessage | un
     (Array.isArray(content) ? content : [content]).filter((part): part is string => typeof part === 'string').join('\n').trim();
   const sentAt = timestampToMs(ln.timestamp);
   const time = sentAt !== undefined ? { sentAt } : {};
-  const key = `${CLAUDE_HELD_NOTE_KEY_PREFIX}${rowId}`;
+  const key = `${CLAUDE_MOD_NOTE_KEY_PREFIX}${rowId}`;
   const text = words(att.content);
   if (!text) {
     const held = words(att.heldContent);
-    if (!held) return undefined;
-    if (queuedSends) (queuedSends.heldNotes ??= new Set()).add(rowId);
-    return { type: 'user-message', text: held, key, queued: true, ...time };
+    return held ? { type: 'user-message', text: held, key, queued: true, ...time } : undefined;
   }
   if (queuedSends) (queuedSends.seenSteers ??= new Set()).add(rowId);
-  if (queuedSends?.heldNotes?.delete(rowId)) return { type: 'user-message', text, key, steeringId: rowId, ...time };
-  return { type: 'event', name: STEERING_MESSAGE_EVENT, payload: { text, source: CLAUDE_MOD_PLUGIN_NAME, key: rowId } };
+  return { type: 'user-message', text, key, steeringId: rowId, ...time };
 }
 
 /** Apply a `queue-operation: remove` to the pending links. WHICH entry the CLI dropped is read from the
@@ -6536,19 +6533,11 @@ function mapUser(ln: any, callMeta: Map<string, ClaudeCall>, queuedSends?: Claud
   const peer = claudePeerMessage(ln, peerNames);
   if (ln.origin?.kind === 'peer') return peer ? [peer] : [];
 
-  // A row the MOD inserted, not the human: mid-turn steering. Its provenance is stamped by
-  // Claude, so this is a fact about the line rather than a guess from its shape. It is a named
-  // event rather than a `user-message` because an older client must not present it as a prompt
-  // the human typed and the agent never received; as an event it renders as an ordinary event
-  // there, and as a steering row wherever the app knows the name. Event names are free-form on
-  // the wire, so this moves no registry, no frame kind and no contract revision.
+  // What the app sent through the mod into a running turn. Its provenance is stamped by Claude, so
+  // this is a fact about the line rather than a guess from its shape.
   const steeringText = claudeModSteeringText(ln);
-  if (steeringText !== undefined) {
-    return [{
-      type: 'event',
-      name: STEERING_MESSAGE_EVENT,
-      payload: { text: steeringText, source: CLAUDE_MOD_PLUGIN_NAME, ...(uuid ? { key: uuid } : {}) },
-    }];
+  if (steeringText !== undefined && uuid) {
+    return [{ type: 'user-message', text: steeringText, key: `${CLAUDE_MOD_NOTE_KEY_PREFIX}${uuid}`, steeringId: uuid, ...(sentAt !== undefined ? { sentAt } : {}) }];
   }
 
   // Claude queues prompts of its own: the continuation after a usage limit resets, a scheduled
@@ -7571,7 +7560,7 @@ class StoredClaudeReplay {
     this.tasks = new ClaudeTaskLedger(store);
     this.blocks = { next: store.map('blockNext'), byUuid: store.map('blockUuid') };
     const saved = store.get<{ pending: ClaudeQueuedSendEntry[]; context: Omit<ClaudeContextWindowState, 'oneMillionModels'> }>('mapper');
-    this.queued = { pending: saved?.pending ?? [], byUuid: store.map('queuedUuid'), seenSteers: store.setOf('seenSteers'), heldNotes: store.setOf('heldNotes'), onDropped };
+    this.queued = { pending: saved?.pending ?? [], byUuid: store.map('queuedUuid'), seenSteers: store.setOf('seenSteers'), onDropped };
     if (driven) this.queued.pending = [...this.queued.pending.filter((entry) => !entry.driven), ...driven];
     this.context = { ...saved?.context, oneMillionModels: store.setOf('millionModels') };
   }
