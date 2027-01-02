@@ -43,6 +43,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - In the phone app, the one-time card that offers notifications no longer stands on
   black, and it makes way while you type instead of leaving a gap under the message
   box.
+- Filtering the session list in the desktop app no longer opens the subagents of every
+  session. As without a filter, a list opens for subagents at work, or when you type the
+  name of one. **Last active** offers the last 24 hours in place of today and yesterday.
 
 ## 0.19.0 — 2027-01-02
 

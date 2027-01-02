@@ -557,6 +557,18 @@ test('All servers and the sidebar respect background and IDE settings without hi
         await waiting.waitFor();
         await parent.getByRole('button', { name: 'Hide 2 linked sessions' }).click();
         await child.waitFor({ state: 'hidden' });
+        // A filter opens the list for the one at work, not for the one that is done. A name typed opens it for both.
+        await first.getByTitle('Filters', { exact: true }).click();
+        await first.getByRole('menuitem', { name: /^Last active/ }).click();
+        await first.getByRole('menuitemradio', { name: 'Last 24 hours' }).click();
+        await waiting.waitFor();
+        expect(await child.count()).toBe(0);
+        await first.getByLabel('Filter sessions').fill('review child');
+        await child.waitFor();
+        expect(await waiting.count()).toBe(0);
+        await first.getByLabel('Filter sessions').fill('');
+        await first.locator('.applied-filters button').click();
+        await waiting.waitFor({ state: 'hidden' });
         await first.keyboard.press('Control+p');
         await first.getByRole('dialog').getByText('Review child', { exact: true }).click();
         await first.locator('.transcript').getByText('seeded answer 1').waitFor();
@@ -1381,10 +1393,12 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await rail.getByText(running.title, { exact: true }).waitFor();
       await title('Filters').click();
       await page.getByRole('menuitem', { name: /^Last active/ }).click();
-      await page.getByRole('menuitemradio', { name: 'Yesterday' }).click();
+      await page.getByRole('menuitemradio', { name: 'Choose dates' }).click();
+      await page.getByLabel('Until').fill('2020-01-01');
       await rail.getByText('No matching sessions').waitFor();
       expect(await listed.allTextContents()).toEqual([pi.title]);
-      for (const name of ['Working', 'pi', 'Yesterday']) await rail.locator('.applied-filters').getByRole('button', { name }).click();
+      for (let i = 0; i < 2; i++) await page.keyboard.press('Escape');
+      for (const name of ['Working', 'pi', 'Until']) await rail.locator('.applied-filters').getByRole('button', { name }).click();
       await rail.locator('.folder-line').filter({ hasText: 'web' }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
       await pinned.click({ button: 'right' });
