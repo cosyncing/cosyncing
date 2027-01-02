@@ -49,7 +49,8 @@ function accountClient(access: Access, id: string) {
   });
 }
 const windows = new Set<BrowserWindow>();
-type Connection = { key: string; id: string; target: string; socket: Stream };
+// By stream, as a pane also holds sessions it has just left.
+type Connection = { pane: string; id: string; target: string; socket: Stream };
 const streams = new Map<number, Map<string, Connection>>();
 const waits = new Map<number, { key: string; cancel(): void }>();
 const alerts = new Map<string, Notification>();
@@ -78,19 +79,17 @@ function fit(bounds?: Rectangle & { display?: number }) {
 }
 
 const validPane = (pane: string) => typeof pane === 'string' && /^p[0-3]$/.test(pane);
-function disconnect(windowId: number, pane?: string) {
+function disconnect(windowId: number, which?: (stream: Connection) => boolean) {
   const entries = streams.get(windowId);
-  if (!pane) { stopCapture(windowId); streams.delete(windowId); }
+  if (!which) { stopCapture(windowId); streams.delete(windowId); }
   if (!entries) return;
-  for (const [id, entry] of entries) if (!pane || pane === id) {
-    entries.delete(id);
-    entry.socket.close();
+  for (const [key, stream] of entries) if (!which || which(stream)) {
+    entries.delete(key);
+    stream.socket.close();
   }
 }
 function disconnectServer(id: string) {
-  for (const [win, entries] of streams) {
-    for (const [pane, stream] of entries) if (stream.id === id) disconnect(win, pane);
-  }
+  for (const win of streams.keys()) disconnect(win, stream => stream.id === id);
 }
 function verify(event: IpcMainInvokeEvent) {
   const { sender, senderFrame } = event;
@@ -830,21 +829,20 @@ ipcMain.handle('attach', (event, id: string, pane: string, key: string, ref: Ref
     options = { mode: 'observe', historyOnly: true, since: options.since };
   } else {
     if (owner?.window.webContents !== event.sender || owner.pane !== pane) throw Error('Stale tab.');
-    for (const [other, streamsByPane] of streams) {
-      const reader = streamsByPane.get('history');
-      if (reader?.target !== target) continue;
-      disconnect(other, 'history');
+    for (const [other, entries] of streams) for (const [reading, stream] of entries) {
+      if (stream.pane !== 'history' || stream.target !== target) continue;
+      disconnect(other, s => s === stream);
       const sender = [...windows].find(w => w.webContents.id === other);
-      sender?.webContents.send('frame-' + reader.key, { kind: 'disconnected' });
+      sender?.webContents.send('frame-' + reading, { kind: 'disconnected' });
     }
   }
   const entries = streams.get(win) ?? new Map<string, Connection>();
   streams.set(win, entries);
-  disconnect(win, pane);
-  for (const [other, stream] of entries) if (stream.target === target) disconnect(win, other);
-  if (!background && [...entries.keys()].filter(validPane).length >= 4) throw Error('Too many panes.');
+  disconnect(win, stream => stream.target === target || background && stream.pane === pane);
+  // Four panes, and as many sessions that were left a moment ago.
+  if (!background && [...entries.values()].filter(stream => stream.pane !== 'history').length >= 8) throw Error('Too many sessions.');
   const socket = client(id).attach(ref, options, frame => {
-    if (entries.get(pane)?.key !== key || event.sender.isDestroyed()) return;
+    if (!entries.has(key) || event.sender.isDestroyed()) return;
     if (background && !['session', 'history', 'history-page', 'nack', 'error', 'ended', 'disconnected'].includes(frame.kind)) return;
     // Backward pages have a count limit but no wire byte limit.
     if (frame.kind === 'history-page') {
@@ -857,17 +855,18 @@ ipcMain.handle('attach', (event, id: string, pane: string, key: string, ref: Ref
     }
     event.sender.send('frame-' + key, frame);
   });
-  entries.set(pane, { id, key, socket, target });
+  entries.set(key, { pane, id, socket, target });
 });
 ipcMain.handle('send', (event, pane: string, key: string, message: Outgoing) => {
-  const stream = streams.get(verify(event))?.get(pane);
+  const stream = streams.get(verify(event))?.get(key);
   if (pane === 'history' ? message.kind !== 'history-page' : !validPane(pane)) throw Error('Invalid request.');
-  if (!stream || stream.key !== key) throw Error('Stale session.');
+  if (stream?.pane !== pane) throw Error('Stale session.');
   stream.socket.send(message);
 });
 ipcMain.handle('close', (event, pane: string, key: string) => {
   const id = verify(event);
-  if ((validPane(pane) || pane === 'history') && streams.get(id)?.get(pane)?.key === key) disconnect(id, pane);
+  const closing = streams.get(id)?.get(key);
+  if (closing?.pane === pane) disconnect(id, stream => stream === closing);
 });
 
 ipcMain.handle('notify', (event, input: Alert, ticket: string) => {
@@ -1145,10 +1144,10 @@ ipcMain.handle('tabs', (event, server: string, tabs: [string, string][]) => {
     if (owners.has(target)) occupied.push(key);
     else owners.set(target, { window, server, pane });
   }
-  for (const [pane, stream] of streams.get(event.sender.id) ?? []) {
-    const owner = owners.get(stream.target);
-    if (pane !== 'history' && stream.id === server && (owner?.window !== window || owner.pane !== pane)) disconnect(event.sender.id, pane);
-  }
+  disconnect(event.sender.id, ({ pane, id, target }) => {
+    const owner = owners.get(target);
+    return pane !== 'history' && id === server && (owner?.window !== window || owner.pane !== pane);
+  });
   return occupied;
 });
 ipcMain.handle('focus-tab', (event, server: string, key: string, row?: string, text?: string, path?: string, position?: number) => {
@@ -1220,7 +1219,7 @@ ipcMain.handle('confirm-tab', (event, ticket: string, pane?: string) => {
   if (!pageOf(tab.key)) {
     const key = targetKey(tab.server, tab.key);
     const win = source.webContents.id;
-    if (streams.get(win)?.get(tab.source)?.target === key) disconnect(win, tab.source);
+    disconnect(win, stream => stream.target === key && stream.pane === tab.source);
     owners.set(key, { window: target, server: tab.server, pane });
   }
   send(source, { kind: 'remove', tab });

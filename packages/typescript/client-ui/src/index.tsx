@@ -343,10 +343,19 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     pool.set(key, found);
     if (pool.size > 8) {
       const unused = [...pool.keys()].find(k => !panes.some(p => sessionIn(p) === k));
-      if (unused !== undefined) pool.delete(unused);
+      if (unused !== undefined) release(unused);
     }
     return found;
   }
+  function release(key: string) {
+    pool.get(key)?.close();
+    pool.delete(key);
+  }
+  // A session that was left stays connected for a minute, but not without its tab.
+  useEffect(() => {
+    for (const [key, reader] of pool) if (reader.held && !panes.some(p => p.tabs.includes(key))) reader.close();
+  }, [layout.tree]);
+  useEffect(() => () => pool.forEach(reader => reader.close()), []);
   // Commands sample the focused reader. Only its pane subscribes to frames.
   const conversation = reader(sessionIn(focused));
   const streams = useMemo(() => panes.map(p => ({ active: sessionIn(p), tabs: p.tabs })), [panes]);
@@ -404,6 +413,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       setSessions([]);
       setEvents([]);
       cache.current.clear();
+      pool.forEach(reader => reader.close());
       pool.clear();
       showRequest({});
     }
@@ -714,7 +724,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     if (event.kind === 'remove') {
       forgetClosed.current?.();
       if (local) {
-        pool.delete(key);
+        release(key);
         update(current => remove(current, [key]));
       }
       else save(layoutKey(server, windowId), remove(stored(server, windowId), [key]));
@@ -1371,7 +1381,8 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
   useLayoutEffect(() => {
     if (!active || !(preview || authorized)) return;
     void conversation.prepare();
-    return () => conversation.close();
+    // In a browser another tab may want the session, and only one can have it.
+    return () => host.desktop ? conversation.hold(60_000) : conversation.close();
   }, [conversation, preview || authorized]);
   // Until the first history since opening. A dropped connection keeps the page.
   const updating = state.historyMs === undefined;
@@ -1391,6 +1402,12 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
     close([active]);
   }, [gone]);
   const session = state.session?.info ?? activeSession;
+  // One that took messages last time keeps its box while it loads. Typing can
+  // start at once, sending waits for what is current.
+  const writing = id + ':writes:' + active;
+  const writes = useMemo(() => load(writing, false), [writing, updating]);
+  const mayWrite = updating || !state.session ? undefined : state.session.authority?.prompt === 'full' && !!state.session.authority.canMutate;
+  useEffect(() => { if (active && mayWrite !== undefined) save(writing, mayWrite || undefined); }, [writing, mayWrite]);
   // Without a message box, or after a failure, the reason stays in place.
   const lasting = state.occupied || state.status === 'Failed';
   // The header shows a lost connection. Say its reason once, not at every retry.
@@ -1432,7 +1449,9 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
     if (!active || !authorized) return;
     let current = true;
     void conversation.prepare().then(() => {
-      if (current) conversation.open(request?.options ?? (offersLive(activeSession) ? { mode: 'live' } : undefined), client);
+      if (!current) return;
+      const joined = conversation.held && conversation.snapshot().session?.authority?.canMutate;
+      conversation.open(request?.options ?? (offersLive(activeSession) && !joined ? { mode: 'live' } : undefined), client);
     });
     return () => { current = false; stopReading(); };
   }, [conversation, authorized]);
@@ -1515,11 +1534,12 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
     {/* Returning to a session keeps the band's space, but shows it only once it is current. */}
     <div style={{ display: 'contents', visibility: updating ? 'hidden' : undefined }} inert={updating}>
       {(!updating || state.loaded) && <LiveBand key={'live' + active} account={id} state={state} conversation={conversation} visit={visit}/>}</div>
-    {(switching || !!prior?.length) && <div className="composer-space" aria-hidden="true"/>}
-    {authorized && (!updating || !prior && state.status === 'Offline') && !switching && !state.occupied && (state.attached || state.status === 'Offline') &&
+    {authorized && !state.occupied && (updating ? writes && (opening || state.status === 'Offline') || !prior && state.status === 'Offline' :
+      state.attached || state.status === 'Offline') ?
       <Composer key={'composer' + active} desktop={host.desktop} dictate={host.dictate} account={id} state={state} conversation={conversation}
-        client={client} quoted={quoted} schedule={() => modal('Schedule')}/>}
-  </>, [conversation, state, pane, session?.cwd, shows, jump, quoted, authorized, switching, expired, language]);
+        opening={opening} last={state.left ?? activeSession} client={client} quoted={quoted} schedule={() => modal('Schedule')}/> :
+      (switching || !!prior?.length) && <div className="composer-space" aria-hidden="true"/>}
+  </>, [conversation, state, pane, session?.cwd, shows, jump, quoted, authorized, switching, expired, language, writes, opening, opening && activeSession]);
   if (!box) return null;
   // Status shows what is known so far. The other panels read the messages.
   const settled = !updating || side === 'Status' || authorized && (state.slow || !opening);

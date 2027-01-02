@@ -95,7 +95,7 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
         for (const key of [...panes.flatMap(p => p.tabs), ...[...pinned].filter(key => byKey.has(key)), ...recent.map(sessionKey)]) {
           const session = byKey.get(key);
           const at = session?.updatedAt ?? session?.createdAt ?? 0;
-          if (keys.includes(key) || seen.get(key) === at) continue;
+          if (keys.includes(key) || pool.get(key)?.held || seen.get(key) === at) continue;
           // A working session changes all the time. Once a minute is enough
           // for one nobody is looking at.
           if (seen.has(key) && Date.now() - (visited.current.get(key) ?? 0) < 60000) continue;

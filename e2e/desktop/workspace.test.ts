@@ -147,6 +147,7 @@ async function relay(port: number) {
       for (const socket of sessions) stale.add(socket);
     },
     loseAnswers() { for (const socket of sessions) unanswered.add(socket); },
+    dropStreams() { for (const socket of sessions) socket.destroy(); },
     slowResponses() { return slow = { release: [], refreshes: 0, downloads: 0 }; },
     releaseResponses() { slow?.release.forEach(release => release()); slow = undefined; },
     hold() { held = []; },
@@ -411,6 +412,23 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       await sidebar.getByText(steps.title, { exact: true }).click();
       await first.keyboard.press('Control+Home');
       await transcript.getByText('Review batch 0', { exact: true }).waitFor();
+      // A session that was left a moment ago is still connected. It is there
+      // at once, with its message box, even while the server cannot answer.
+      const box = first.getByLabel('Message', { exact: true });
+      const send = first.getByRole('button', { name: 'Send prompt', exact: true });
+      const attached = primary.attachments;
+      primary.hold();
+      try {
+        await first.locator('.tab').filter({ hasText: pi.title }).click();
+        await box.fill('Look at item 12');
+        await first.locator('.composer button.primary:enabled').waitFor();
+        await first.locator('.tab').filter({ hasText: steps.title }).click();
+        await first.locator('.tab.selected').getByText(steps.title, { exact: true }).waitFor();
+      } finally { primary.resume(); }
+      expect(primary.attachments).toBe(attached);
+      primary.dropStreams();
+      await eventually(() => primary.attachments > attached, { what: 'the session in view to reconnect' });
+      await first.locator('.control').filter({ hasText: 'Updating' }).waitFor({ state: 'hidden' });
       // The other tab keeps its place even before a new attachment can answer.
       primary.hold();
       try {
@@ -421,40 +439,51 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
         await first.getByTitle('Session status').click();
         await first.locator('.status-panel .now').getByText('Updating', { exact: true }).waitFor();
         await first.getByTitle('Session status').click();
-        expect(await first.locator('[data-prompt], [data-decision], .live-band:visible').count()).toBe(0);
+        expect(await first.locator('[data-decision], .live-band:visible').count()).toBe(0);
+        // Writing can start before the session is current. Sending waits.
+        expect(await box.inputValue()).toBe('Look at item 12');
+        await box.fill('Look at item 13');
+        expect(await send.isDisabled()).toBe(true);
       } finally { primary.resume(); }
       await first.locator('.control').filter({ hasText: 'Updating' }).waitFor({ state: 'hidden' });
       expect(await transcript.getByText(/^Review item 0 /).count()).toBe(1);
+      await first.locator('.composer button.primary:enabled').waitFor();
+      expect(await box.inputValue()).toBe('Look at item 13');
 
-      // Leaving before the answer to a message ends the wait for it. The box
+      // A lost connection ends the wait for the answer to a message. The box
       // is empty again once the conversation shows the message.
-      const box = first.getByLabel('Message', { exact: true });
-      const other = first.locator('.tab').filter({ hasText: archive });
-      const queue = first.locator('.tab').filter({ hasText: pi.title });
-      // The other session has a message box too, as soon as it is attached.
-      const left = first.locator('.tab.selected').getByText(archive, { exact: true });
+      await transcript.focus();
       await first.keyboard.press('Control+End');
       await transcript.getByText('Inspect the queue').waitFor();
       primary.loseAnswers();
       await box.fill('Start with item 40');
       await box.press('Control+Enter');
       expect((await pi.commands()).filter(c => c.kind === 'prompt').map(c => c.text)).toEqual(['Start with item 40']);
-      await other.click();
-      await left.waitFor();
       await pi.emit({ t: 'user', key: 'item-40', text: 'Start with item 40' });
-      await queue.click();
+      primary.dropStreams();
       await transcript.getByText('Start with item 40', { exact: true }).waitFor();
       await first.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-prompt]')?.value === '');
+      // One that was taken shows once, also when the connection was lost
+      // between the answer and the message itself.
+      await first.locator('.control').filter({ hasText: drives }).waitFor();
+      await box.fill('And item 44');
+      await box.press('Control+Enter');
+      await first.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-prompt]')?.value === '');
+      await transcript.getByText('Sending…', { exact: true }).waitFor();
+      primary.loseAnswers();
+      await pi.emit({ t: 'user', key: 'item-44', text: 'And item 44' });
+      primary.dropStreams();
+      await transcript.locator('.row').getByText('And item 44', { exact: true }).waitFor();
+      await transcript.getByText('Sending…', { exact: true }).waitFor({ state: 'hidden' });
+      expect(await transcript.getByText('And item 44').count()).toBe(1);
       // One that never arrived stays in the box.
       primary.hold();
       await box.fill('Then item 41');
       await box.press('Control+Enter');
       await first.waitForFunction(() => document.querySelector<HTMLButtonElement>('[title="Send prompt"]')?.disabled);
-      await other.click();
+      primary.dropStreams();
       primary.resume();
-      await left.waitFor();
-      await queue.click();
-      await box.waitFor();
+      await first.locator('.control').filter({ hasText: 'Reconnecting' }).waitFor({ state: 'hidden' });
       await first.locator('.control').filter({ hasText: 'Updating' }).waitFor({ state: 'hidden' });
       expect(await box.inputValue()).toBe('Then item 41');
       await box.fill('');

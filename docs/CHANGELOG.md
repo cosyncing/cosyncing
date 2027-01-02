@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- The desktop app keeps a session connected for a minute after you switch away. Coming
+  back shows it at once, with its message box. A session that takes longer to load keeps
+  the box too: you can start writing, and sending waits until the session is current.
 - The phone app opens sessions with fewer trips to the server, which counts most when the
   server is reached through a relay. It no longer asks for the server's version first,
   and a session starts on the connection that the session list already holds open. With
@@ -26,6 +29,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- In the desktop app a message could stand twice: once as it should, and once more at the
+  end as **Sending…**. That happened when the connection was lost, or the session was
+  left, before the message itself came back.
 - Files sent to a Claude session that runs in a terminal were lost without a word, and a
   file sent without text stood in the app as an empty queued message. They now reach
   Claude as in every other session. A message that could not be handed over is no longer

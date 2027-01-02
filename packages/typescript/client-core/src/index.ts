@@ -1,7 +1,7 @@
 import { Archive, type DiskRange } from './archive';
 export * from './archive';
 import { previewRows, type ContentEdit, type ContentResult } from './content';
-import type { AgentMessage, SessionInfo } from '@cosyncing/protocol';
+import { STEERING_MESSAGE_EVENT, type AgentMessage, type SessionInfo, type SteeringMessagePayload } from '@cosyncing/protocol';
 import type { Attach, Client, Frame, Outgoing, Profile, Ref, Stream } from '@cosyncing/broker-client';
 import { newId } from '@cosyncing/broker-client';
 import { applyLive, compactTimeout, emptyLive, endTurn, isLiveMessage, type LiveState } from './live';
@@ -136,7 +136,8 @@ export type Snapshot = {
   live: LiveState; disk?: DiskRange;
   rows: Row[]; older?: string; newer?: string; paging?: string; pageError?: 'older' | 'newer';
   total?: number; historyMs?: number; findPage?: HistoryPage;
-  session?: Extract<Frame, { kind: 'session' }>; compatible: boolean;
+  // Left when the connection ended: what the session was, until it answers again.
+  session?: Extract<Frame, { kind: 'session' }>; left?: SessionInfo; compatible: boolean;
   status: 'Connecting' | 'Online' | 'Offline' | 'Ended' | 'Failed';
   // A problem the reader can dismiss, and why this attachment cannot write.
   feedback?: string; refusal?: string;
@@ -146,7 +147,7 @@ export type Snapshot = {
   runtime?: { turns?: number; agentMs?: number; totalMs?: number };
   sessionUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: number; inputIncludesCacheSubsets: boolean };
   run?: Extract<AgentMessage, { type: 'run-summary' }>; lastCompletedAt?: number;
-  outbox?: { id: string; text: string; files: string[] };
+  outbox?: { id: string; files: string[] } & Sent;
   options?: Extract<Frame, { kind: 'options' }>;
   commands: Extract<Frame, { kind: 'commands' }>['commands'];
   draft?: Extract<Frame, { kind: 'draft' }>;
@@ -176,6 +177,21 @@ const isRecord = (m: AgentMessage) => isLiveMessage(m) || m.type === 'status' ||
   m.type === 'run-summary' && m.status === 'running';
 // The answer after it is no guide: a working session sends that after its history.
 const lastPrompt = (rows: Row[]) => rows.findLast(row => row.message.type === 'user-message')?.key;
+// A message on its way, and the row it was sent after: your own last message,
+// as rows of a running turn can still change.
+export type Sent = { text: string; last?: string };
+export const before = (rows: Row[]) => (rows.findLast(row => row.message.type === 'user-message') ?? rows.at(-1))?.key;
+// Attached files add their paths after the text.
+function echoes(m: AgentMessage, text: string) {
+  const echo = m.type === 'user-message' ? m.text :
+    m.type === 'event' && m.name === STEERING_MESSAGE_EVENT ? (m.payload as SteeringMessagePayload | undefined)?.text : undefined;
+  return !!echo?.trimStart().startsWith(text.trim());
+}
+// Undefined when the row it was sent after is gone: the same words could be from long ago.
+export function arrived(rows: Row[], { text, last }: Sent) {
+  const start = last === undefined ? 0 : rows.findIndex(row => row.key === last) + 1;
+  return last !== undefined && !start ? undefined : rows.slice(start).some(row => echoes(row.message, text));
+}
 type Compact = LiveState['compact'];
 type Reply = { done: (value: Extract<Frame, { kind: 'ack' }>) => void; fail: (error: Error) => void };
 
@@ -188,6 +204,7 @@ export class Conversation {
   private observe = false;
   private restoreRevision?: string;
   private retry?: ReturnType<typeof setTimeout>;
+  private leaving?: ReturnType<typeof setTimeout>;
   private pageTimer?: ReturnType<typeof setTimeout>;
   private historyTimer?: ReturnType<typeof setTimeout>;
   private compactTimer?: ReturnType<typeof setTimeout>;
@@ -278,7 +295,19 @@ export class Conversation {
     clearTimeout(this.pageTimer);
     clearTimeout(this.historyTimer);
   }
+  // Left, but attached for a while longer. Coming back finds it up to date.
+  get held() { return this.leaving !== undefined; }
+  private release() {
+    clearTimeout(this.leaving);
+    this.leaving = undefined;
+  }
+  hold(ms: number) {
+    if (this.value.status !== 'Online' || this.value.historyMs === undefined) { this.close(); return; }
+    this.release();
+    this.leaving = setTimeout(() => this.close(), ms);
+  }
   close(leaving = true) {
+    this.release();
     this.generation++;
     clearTimeout(this.retry);
     this.socket?.close();
@@ -291,11 +320,15 @@ export class Conversation {
       this.archive?.close();
       this.preparing = undefined;
       this.resume = undefined;
-      this.value = { ...this.value, session: undefined, compatible: false, historyMs: undefined, attached: false,
+      this.value = { ...this.value, session: undefined, left: this.value.session?.info ?? this.value.left, draft: undefined,
+        compatible: false, historyMs: undefined, attached: false,
         status: 'Connecting', occupied: false, feedback: undefined, findPage: undefined };
     }
   }
   open(options?: Attach, client = this.client) {
+    const ready = this.held && !options && client === this.client;
+    this.release();
+    if (ready) return;
     this.client = client;
     this.attempt = 0;
     if (options) this.observe = options.mode === 'observe';
@@ -495,6 +528,8 @@ export class Conversation {
     if (status && status !== session.info.status) this.publish({ session: { ...session, info: { ...session.info, status } } });
   }
   private receive(event: Frame) {
+    // Nobody is looking. Attach again when somebody is.
+    if (this.held && (event.kind === 'disconnected' || event.kind === 'ended')) { this.close(); return; }
     switch (event.kind) {
       case 'hello':
         this.publish({ compatible: event.compatibility?.readOnly === false &&
@@ -561,7 +596,11 @@ export class Conversation {
           gap: event.reset === false ? unavailable || this.value.gap :
             !!(event.truncated || event.hasEarlier) && !event.olderCursor || !!event.gap && !event.endCursor,
           ...(event.gap && !event.endCursor && { interrupted: true, older: undefined }),
-          total: event.truncated?.total, loaded: true, slow: false, ...(event.reset !== false && { outbox: undefined }) });
+          total: event.truncated?.total, loaded: true, slow: false });
+        // A new attachment can bring the message that was on its way.
+        const { outbox, rows } = this.value;
+        if (outbox && (event.reset !== false || arrived(rows, outbox) !== false ||
+            rows.some(({ message: m }) => m.type === 'user-message' && m.clientKey === outbox.id))) this.publish({ outbox: undefined });
         if (event.reset !== false) this.publish({ run: undefined, lastCompletedAt: undefined, usage: undefined,
           context: undefined, runtime: undefined, sessionUsage: undefined });
         for (const message of event.messages) this.observeTelemetry(message);
@@ -609,12 +648,11 @@ export class Conversation {
       case 'message':
         this.observeState(event.message);
         if (isRecord(event.message)) break;
-        if (event.message.type === 'user-message' && this.value.outbox) {
-          // An agent that cannot name the exact send leaves the key out, and
-          // attached files add their paths after the text.
+        if (this.value.outbox) {
+          // An agent that cannot name the exact send leaves the key out.
           const { id, text } = this.value.outbox;
-          const { clientKey, text: echo } = event.message;
-          if (clientKey ? clientKey === id : echo.trimStart().startsWith(text.trim())) this.publish({ outbox: undefined });
+          const sender = event.message.type === 'user-message' && event.message.clientKey;
+          if (sender ? sender === id : echoes(event.message, text)) this.publish({ outbox: undefined });
         }
         if (this.tailMissing && !['permission-request', 'permission-resolved', 'question-request', 'question-resolved'].includes(event.message.type)) {
           break;
@@ -802,7 +840,7 @@ export class Conversation {
               prompt: this.tailMissing ? undefined : lastPrompt(this.value.rows) } } });
           if (event.name === 'stop' || event.name === 'interrupt') this.publish({ live: endTurn(this.value.live) });
         }
-        if (event.kind === 'prompt') this.publish({ outbox: { id, text: String(event.text ?? ''),
+        if (event.kind === 'prompt') this.publish({ outbox: { id, text: String(event.text ?? ''), last: before(this.value.rows),
           files: Array.isArray(event.files) ? event.files.map((file: { name: string }) => file.name) : [] } });
       });
     } catch (error) {
