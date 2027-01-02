@@ -2051,9 +2051,13 @@ test('continue a draft from an open previous app and pair with a newly installed
         await page.locator('.server > button[aria-haspopup=menu]').click();
         await page.getByRole('menuitem', { name: 'Manage servers' }).click();
         page.once('dialog', confirm => void confirm.accept());
-        await page.locator('.settings-panel .setting.go').filter({ hasText: origin }).click();
+        const row = page.locator('.settings-panel .setting.go').filter({ hasText: origin });
+        await row.click();
         await page.getByRole('button', { name: 'Forget server' }).click();
+        // Its page closes at once. When the removal is done the row goes, and a window on that server moves on.
         await page.locator('.server-head').waitFor({ state: 'hidden' });
+        await row.waitFor({ state: 'hidden' });
+        await page.locator(`.server > button[title="${origin}"]`).waitFor({ state: 'hidden' });
       }
       await desktop(broker, undefined, async (app, page) => {
         // Linux uses the isolated HOME. Other systems resolve native known folders.
