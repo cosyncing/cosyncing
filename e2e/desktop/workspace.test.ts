@@ -41,6 +41,7 @@ async function relay(port: number) {
   const stale = new WeakSet<Socket>();
   const unanswered = new WeakSet<Socket>();
   let attachments = 0;
+  let fresh = 0;
   let checks = 0;
   const lists: { window: string | null; conditional: boolean; status?: number }[] = [];
   let throttle: { delivered: number; atPing?: number } | undefined;
@@ -53,6 +54,7 @@ async function relay(port: number) {
     if (state === 'offline') { client.destroy(); return; }
     const upstream = createConnection(port, '127.0.0.1');
     let download = false;
+    let used = false;
     let tail: Buffer | undefined;
     let response: typeof lists[number] | undefined;
     let paced: typeof throttle;
@@ -77,6 +79,7 @@ async function relay(port: number) {
       if (request.startsWith('GET /api/sessions/') && request.includes('/stream?')) {
         sessions.add(client);
         attachments++;
+        if (!used) fresh++;
         if (throttle) {
           const transfer = paced = throttle;
           throttle = undefined;
@@ -91,6 +94,7 @@ async function relay(port: number) {
           client.on('close', () => clearInterval(tick));
         }
       }
+      used = true;
       if (slow) {
         if (request.startsWith('GET /api/broker/health ')) return;
         if (request.startsWith('GET /api/sessions?') && request.includes('refresh=1')) {
@@ -135,6 +139,8 @@ async function relay(port: number) {
     get ignored() { return ignored; },
     get proofs() { return proofs; },
     get attachments() { return attachments; },
+    // Streams that opened a connection of their own.
+    get fresh() { return fresh; },
     get checks() { return checks; },
     stallStreams() {
       expect(sessions.size).toBeGreaterThan(0);
@@ -648,6 +654,9 @@ test('recover protected connections, keep transfers live and move the editor to 
       // No policy yet. Only the existing stream is dead, even the roster
       // and the broker behind the same address are still reachable.
       await replaceStaleStream(primary, 'resume');
+      // Each stream started on the connection that its ticket had used. Over a
+      // relay a new one costs seconds.
+      expect(primary.fresh).toBe(0);
       await first.getByTitle(primary.origin).click();
       await first.getByRole('menuitem', { name: 'Manage servers' }).click();
       const manage = first.locator('.settings-panel .setting.go').filter({ hasText: primary.origin });

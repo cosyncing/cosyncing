@@ -18,6 +18,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   and a session starts on the connection that the session list already holds open. With
   270 ms per trip, the connection is up after 0.6 seconds instead of 1.7 to 1.9, and
   after 1.1 instead of 2.0 when nothing was open.
+- The desktop app opens sessions faster when the server is far away. It keeps
+  connections open between requests and starts a session on one of them, and it
+  renews the check of a server with several addresses before that runs out. With 270 ms
+  per trip, the connection is up after 0.6 seconds instead of 1.1 to 1.7, or 3.2 when
+  that check was due.
 
 ### Fixed
 
