@@ -23,6 +23,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Files sent with a message show as small chips with their names, also while the message
   waits. The phone app showed the text that lists their paths, or an empty bubble for a
   message with only files. The desktop app showed that text for Claude and Codex.
+- **Updates** kept showing the error of an old attempt after the update had been made
+  some other way, for example with `cosy update`, and offered no new one until you
+  cancelled it. The attempt now ends by itself once the server or app runs that
+  version, and is forgotten once it runs a newer one.
 - In the phone app, the one-time card that offers notifications no longer stands on
   black, and it makes way while you type instead of leaving a gap under the message
   box.

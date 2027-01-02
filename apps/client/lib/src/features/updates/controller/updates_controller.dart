@@ -145,6 +145,7 @@ class UpdatesState {
     String? error,
     bool clearLocal = false,
     bool clearLocalError = false,
+    bool clearOperation = false,
   }) => UpdatesState(
     servers: servers ?? this.servers,
     local: clearLocal ? null : local ?? this.local,
@@ -152,7 +153,7 @@ class UpdatesState {
     localError: clearLocalError ? null : localError ?? this.localError,
     localBundled: localBundled ?? this.localBundled,
     review: review ?? this.review,
-    operation: operation ?? this.operation,
+    operation: clearOperation ? null : operation ?? this.operation,
     checking: checking ?? this.checking,
     working: working ?? this.working,
     error: error,
@@ -274,25 +275,64 @@ class UpdatesController extends AsyncNotifier<UpdatesState> {
       cached = value;
     }
     final observations = cached['servers'] as Map<String, dynamic>? ?? {};
-    return UpdatesState(
-      operation: cached['operation'] as Map<String, dynamic>?,
-      error: (cached['operation'] as Map?)?['phase'] == 'paused'
-          ? (cached['operation'] as Map)['detailCode'] as String?
-          : null,
-      servers: profiles.map((p) {
-        final v = observations[_scope(p)] as Map<String, dynamic>?;
-        return UpdateServerRow(
-          p,
-          inventory: v?['inventory'] == null
-              ? null
-              : BrokerUpdateInventory.fromJson(
-                  v!['inventory'] as Map<String, dynamic>,
-                ),
-          lastSeen: DateTime.tryParse(v?['lastSeen'] as String? ?? ''),
-          error: 'not-checked',
-        );
-      }).toList(),
+    return _settled(
+      UpdatesState(
+        operation: cached['operation'] as Map<String, dynamic>?,
+        error: (cached['operation'] as Map?)?['phase'] == 'paused'
+            ? (cached['operation'] as Map)['detailCode'] as String?
+            : null,
+        servers: profiles.map((p) {
+          final v = observations[_scope(p)] as Map<String, dynamic>?;
+          return UpdateServerRow(
+            p,
+            inventory: v?['inventory'] == null
+                ? null
+                : BrokerUpdateInventory.fromJson(
+                    v!['inventory'] as Map<String, dynamic>,
+                  ),
+            lastSeen: DateTime.tryParse(v?['lastSeen'] as String? ?? ''),
+            error: 'not-checked',
+          );
+        }).toList(),
+      ),
     );
+  }
+
+  /// [data] without an attempt that the installed versions show to be over.
+  ///
+  /// The attempt itself may never learn how it ended: the server finished
+  /// after this app stopped waiting, `cosy update` or an installer did it
+  /// instead, or the server was removed. Left alone it reported its failure
+  /// for good and kept every later update from starting here.
+  UpdatesState _settled(UpdatesState data) {
+    final operation = data.operation;
+    if (operation == null || data.working) return data;
+    final steps = (operation['steps']! as List).cast<Map<String, dynamic>>();
+    var outdated = true;
+    for (final step in steps) {
+      final String? installed;
+      if (step['profileId'] == null) {
+        installed = data.local?['version'] as String?;
+      } else {
+        final row = data.servers
+            .where((row) => row.profile.id == step['profileId'])
+            .firstOrNull;
+        if (row == null) continue;
+        installed = row.inventory?.broker.running.version;
+      }
+      final order = compareStableReleaseVersions(
+        installed ?? '',
+        step['to'] as String? ?? '',
+      );
+      if (order != 1) outdated = false;
+      if (order != null && order >= 0) step['phase'] = 'succeeded';
+    }
+    if (outdated) return data.copy(clearOperation: true);
+    if (steps.any((step) => step['phase'] != 'succeeded')) return data;
+    operation
+      ..['phase'] = 'complete'
+      ..remove('detailCode');
+    return data.copy();
   }
 
   Future<void> _save() async {
@@ -450,13 +490,15 @@ class UpdatesController extends AsyncNotifier<UpdatesState> {
     ]);
     if (_disposed) return;
     _publish(
-      _data.copy(
-        servers: profiles
-            .map((p) => results[_scope(p)])
-            .whereType<UpdateServerRow>()
-            .toList(),
-        checking: false,
-        localError: _data.localError,
+      _settled(
+        _data.copy(
+          servers: profiles
+              .map((p) => results[_scope(p)])
+              .whereType<UpdateServerRow>()
+              .toList(),
+          checking: false,
+          localError: _data.localError,
+        ),
       ),
     );
     await _save();

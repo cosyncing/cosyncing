@@ -41,8 +41,11 @@ class UpdateDesk {
 
   /// Finished jobs the server reports in its update history.
   final history = <Map<String, Object?>>[];
+
+  /// What the server runs now.
+  String installed = '1.0.0';
   Map<String, Object?> get _running => {
-    'version': '1.0.0',
+    'version': installed,
     'buildId': '1111111',
   };
   Map<String, Object?> get _target => {
