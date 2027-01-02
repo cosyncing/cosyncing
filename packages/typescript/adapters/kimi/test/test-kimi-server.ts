@@ -2909,12 +2909,12 @@ try {
       JSON.stringify(bgshell.payloads.map((payload) => [payload.snapshot, payload.tasks])));
     const bgKey = 'cmd:call_fixture_Bash_bae8b5';
     const bgEnd = bgshell.rows.at(-1)?.message;
-    check('a background command is one row under its call: running from its start, then done with its run time',
+    check('a background command is one row under its call: running from its start, then done with its start and run time',
       bgshell.rows.length === 4
         && bgshell.rows.every((row) => row.key === bgKey && row.message.key === bgKey && row.message.kind === 'command')
         && bgshell.rows.slice(0, 3).every((row) => row.running && row.message.status === 'running'
           && row.message.startedAtMs === Date.parse('2026-11-28T03:37:06.137Z') && row.message.elapsedMs === undefined)
-        && bgEnd?.status === 'done' && bgEnd.elapsedMs === 6010 && bgEnd.startedAtMs === undefined,
+        && bgEnd?.status === 'done' && bgEnd.elapsedMs === 6010 && bgEnd.startedAtMs === Date.parse('2026-11-28T03:37:06.137Z'),
       JSON.stringify(bgshell.rows.map((row) => row.message)));
     check('...titled by its description, with the command beneath it',
       bgEnd?.title === 'fixture background sleep' && bgEnd.subtitle === 'sleep 6; echo bg-shell-done',

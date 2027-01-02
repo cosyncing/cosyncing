@@ -8691,6 +8691,7 @@ export function buildActivitySnapshot(activityDir: string, resolved: Set<string>
         subtitle: lastPhase || undefined,
         status,
         elapsedMs: numOrUndef(wf.durationMs),
+        startedAtMs: numOrUndef(wf.startTime),
         tokens: numOrUndef(wf.totalTokens) != null ? { output: wf.totalTokens } : undefined,
         toolCalls: numOrUndef(wf.totalToolCalls),
         agentsTotal: numOrUndef(wf.agentCount) ?? agents.length,

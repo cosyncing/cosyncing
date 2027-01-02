@@ -246,7 +246,8 @@ void main() {
       );
       expect(
         app.textIn('session-agent-activity-outcome', 'agent:bench'),
-        'Done',
+        // It ended just now.
+        matches(RegExp(r'^Done · .*\d{1,2}:\d{2} [AP]M$')),
       );
       expect(
         app.textIn('session-agent-activity-elapsed', 'agent:bench'),

@@ -219,7 +219,9 @@ String? _turnRuntimeLine(
     if (summary.totalRuntimeMs case final ms?)
       l10n.sessionTurnRanFor(_formatTurnDuration(ms)),
     if (summary.completedAt case final at?)
-      l10n.sessionTurnFinishedAt(_formatTurnClock(context, at)),
+      _isToday(at)
+          ? l10n.sessionTurnFinishedAt(_formatTurnClock(context, at))
+          : l10n.sessionTurnFinishedOn(_formatTurnClock(context, at)),
   ];
   if (parts.isEmpty) return null;
   return parts.join(' · ');
@@ -230,14 +232,28 @@ String? _turnRuntimeTooltip(
   ConversationTurnRunSummary summary,
 ) {
   final at = summary.completedAt;
-  if (at == null) return null;
+  return at == null ? null : _formatPeriod(context, summary.startedAt, at);
+}
+
+/// Both ends of a piece of work in full, for who points at its time or holds
+/// it.
+String _formatPeriod(BuildContext context, int? startedAt, int endedAt) {
+  final l10n = AppLocalizations.of(context);
   final materialL10n = MaterialLocalizations.of(context);
-  final dateTime = DateTime.fromMillisecondsSinceEpoch(at);
-  final time = materialL10n.formatTimeOfDay(
-    TimeOfDay.fromDateTime(dateTime),
-    alwaysUse24HourFormat: MediaQuery.of(context).alwaysUse24HourFormat,
-  );
-  return '${materialL10n.formatFullDate(dateTime)} $time';
+  String exact(int epochMilliseconds) {
+    final dateTime = DateTime.fromMillisecondsSinceEpoch(epochMilliseconds);
+    final time = materialL10n.formatTimeOfDay(
+      TimeOfDay.fromDateTime(dateTime),
+      alwaysUse24HourFormat: MediaQuery.of(context).alwaysUse24HourFormat,
+    );
+    return '${materialL10n.formatFullDate(dateTime)} $time';
+  }
+
+  return [
+    if (startedAt != null)
+      '${l10n.sessionTurnTelemetryStartedLabel}: ${exact(startedAt)}',
+    '${l10n.sessionTurnTelemetryFinishedLabel}: ${exact(endedAt)}',
+  ].join('\n');
 }
 
 /// Opens the per-turn telemetry inspector: a dialog on roomy layouts, a bottom
@@ -448,6 +464,13 @@ String _formatTurnDuration(int milliseconds) {
   return '${hours}h ${remMinutes}m';
 }
 
+bool _isToday(int epochMilliseconds) => DateUtils.isSameDay(
+  DateTime.fromMillisecondsSinceEpoch(epochMilliseconds),
+  DateTime.now(),
+);
+
+/// The time of day, the day as well when that is not today, and the year once
+/// the day alone could be mistaken.
 String _formatTurnClock(BuildContext context, int epochMilliseconds) {
   final materialL10n = MaterialLocalizations.of(context);
   final dateTime = DateTime.fromMillisecondsSinceEpoch(epochMilliseconds);
@@ -455,11 +478,14 @@ String _formatTurnClock(BuildContext context, int epochMilliseconds) {
     TimeOfDay.fromDateTime(dateTime),
     alwaysUse24HourFormat: MediaQuery.of(context).alwaysUse24HourFormat,
   );
-  final now = DateTime.now();
-  final sameDay =
-      dateTime.year == now.year &&
-      dateTime.month == now.month &&
-      dateTime.day == now.day;
-  if (sameDay) return time;
-  return '${materialL10n.formatShortDate(dateTime)} $time';
+  if (_isToday(epochMilliseconds)) return time;
+  final locale = Localizations.localeOf(context);
+  final tag = locale.toLanguageTag();
+  final day =
+      (DateTime.now().difference(dateTime).inDays < 300
+              ? DateFormat.MMMd(tag)
+              : DateFormat.yMMMd(tag))
+          .format(dateTime);
+  final comma = const {'en', 'es'}.contains(locale.languageCode) ? ',' : '';
+  return '$day$comma $time';
 }

@@ -23,6 +23,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   renews the check of a server with several addresses before that runs out. With 270 ms
   per trip, the connection is up after 0.6 seconds instead of 1.1 to 1.7, or 3.2 when
   that check was due.
+- Finished background agents and commands show when they ended, next to how long they
+  ran, and the day as well when that was not today. Point at the time, or hold it on the
+  phone, for the start and the end in full. The desktop app adds the day under replies
+  too. Claude workflows and the subagents of Codex, OpenCode, Kimi and dsh need the new
+  server for this; their cards that you had cleared come back once.
+- Session lists say "3h ago" instead of "3h", which looked like a run time.
 
 ### Fixed
 

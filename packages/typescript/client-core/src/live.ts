@@ -120,6 +120,9 @@ export type LiveItem = {
 
 const phases: Record<Activity['status'], Phase> = { running: 'running', error: 'failed', done: 'done', retired: 'done' };
 export const finished = (item: LiveItem) => item.phase === 'failed' || item.phase === 'done';
+// Known only from what the agent measured, never from when its report came in.
+export const endedAt = ({ status, startedAtMs, elapsedMs }: Activity) =>
+  status !== 'running' && startedAtMs !== undefined && elapsedMs !== undefined ? startedAtMs + elapsedMs : undefined;
 function rank(item: LiveItem) {
   if (item.phase === 'needs-input') return 0;
   if (item.phase === 'failed') return 3;
@@ -153,8 +156,11 @@ export function liveItems({ activities, goals, tasks, order }: LiveState): LiveI
   ];
   const place = (item: LiveItem) => item.kind === 'activity' ? order[item.value.key] : undefined;
   const started = (item: LiveItem) => item.kind === 'activity' ? item.value.startedAtMs : undefined;
-  // An outcome without an ordinal, such as a finished task list, goes last.
-  const recent = (item: LiveItem) => { const at = place(item)?.ended; return at === undefined ? undefined : -at; };
-  return items.sort((a, b) => rank(a) - rank(b) || (finished(a) ? nullsLast(recent(a), recent(b)) :
+  // The order of arrival stands in where no end is known: a session just opened
+  // gets its outcomes in any order. A finished task list has neither and goes last.
+  const newest = (at?: number) => at === undefined ? undefined : -at;
+  const ended = (item: LiveItem) => newest(item.kind === 'activity' ? endedAt(item.value) : undefined);
+  const recent = (item: LiveItem) => newest(place(item)?.ended);
+  return items.sort((a, b) => rank(a) - rank(b) || (finished(a) ? nullsLast(ended(a), ended(b)) || nullsLast(recent(a), recent(b)) :
     nullsLast(started(a), started(b)) || nullsLast(place(a)?.seen, place(b)?.seen)));
 }

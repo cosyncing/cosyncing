@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { ArrowUpRight, Bot, Check, ChevronDown, Circle, CircleCheck, CircleDashed, CircleX, FoldVertical, ListChecks, RefreshCw, Target, Terminal, Workflow, X } from 'lucide-react';
 import type { PlanAction } from '@cosyncing/protocol';
 import { type Activity, type Conversation, type Goal, type LiveItem, type Phase, type Snapshot, type TaskList,
-  errorText, finished, liveItems, sessionKey } from '@cosyncing/client-core';
+  endedAt, errorText, finished, liveItems, sessionKey } from '@cosyncing/client-core';
 import { load, save } from './common';
-import { clock, compactCount, elapsed as spent } from './counts';
+import { clock, compactCount, elapsed as spent, moment, period } from './counts';
 import { formatMessage, t, tr } from './i18n';
 import { cleanText } from './tool-output';
 
@@ -20,8 +20,9 @@ function mark(item: LiveItem) {
   const Icon = item.value.kind === 'command' ? Terminal : item.value.kind === 'workflow' ? Workflow : Bot;
   return <Icon role="img" aria-label={label}/>;
 }
-function Status({ phase }: { phase: Phase }) {
-  return <span className={'phase ' + phase}>{t(phaseLabel[phase])}</span>;
+function Status({ phase, start, end }: { phase: Phase; start?: number; end?: number }) {
+  return <span className={'phase ' + phase + (end ? ' dated' : '')} title={end ? period(start, end) : undefined}>
+    {t(phaseLabel[phase])}{end && ' · ' + moment(end)}</span>;
 }
 
 // Tick only while something on screen is actually running.
@@ -70,7 +71,7 @@ function ActivityCard({ item, activity: a, alone, dismiss, visit }: {
     a.toolCalls !== undefined && formatMessage('{count} tools', { count: a.toolCalls }),
     a.exitCode !== undefined && formatMessage('exit {code}', { code: a.exitCode })].filter(Boolean).join(' · ');
   const summary = <>{mark(item)}<span className="live-name"><span className="truncate" title={cleanText(a.title)}>{cleanText(a.title)}</span>
-    <small className="truncate">{facts}</small></span>{finished(item) && <Status phase={item.phase}/>}<small className="live-time">{elapsed}</small></>;
+    <small className="truncate">{facts}</small></span>{finished(item) && <Status phase={item.phase} start={a.startedAtMs} end={endedAt(a)}/>}<small className="live-time">{elapsed}</small></>;
   return <section className="live-card">
     <div className="live-row">{expandable ?
       <button aria-expanded={open} onClick={() => toggle(!open)}>{summary}<ChevronDown className="turn"/></button> :
