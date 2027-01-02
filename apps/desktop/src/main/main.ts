@@ -15,8 +15,7 @@ import * as installer from './install';
 import { look, pairLocal, receive, watchInstaller } from './local-server';
 import { hostname, release } from 'node:os';
 import { downloadsFor } from './downloads';
-import { Routes, local, proxies, type Access, type Binding, type Proxy } from './routes';
-import { recheckStreams } from './stream-health';
+import { Routes, local, proxies, recheckConnections, type Access, type Binding, type Proxy } from './routes';
 import { discover, summary, type Previous, type Transfer } from './import';
 import { credentials } from './flutter-storage';
 import { checkRelease, downloadPage } from './release';
@@ -708,7 +707,7 @@ ipcMain.handle('profiles', event => {
 });
 ipcMain.handle('network-change', event => {
   verify(event);
-  recheckStreams();
+  recheckConnections();
 });
 ipcMain.handle('add', async (event, profile: Profile, remember: boolean, renew?: string) => {
   verify(event);
@@ -1281,7 +1280,7 @@ else {
     ];
     if (process.platform === 'darwin') menu.unshift({ role: 'appMenu' });
     Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
-    powerMonitor.on('resume', recheckStreams);
+    powerMonitor.on('resume', recheckConnections);
     // Copy buttons may write text. Reading the clipboard and all else stays closed,
     // and so does everything for documents shown inside the page.
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, { isMainFrame, requestingUrl }) =>

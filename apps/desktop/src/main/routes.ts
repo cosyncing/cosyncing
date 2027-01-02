@@ -1,7 +1,7 @@
 import { app } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { Agent, ProxyAgent, type Dispatcher } from 'undici';
-import { openSocket } from './stream-health';
+import { openSocket, recheckStreams } from './stream-health';
 import { credentialHeaders, originOf, type Endpoint, type Profile } from '@cosyncing/broker-client';
 import type { RouteEdit, RouteStatus } from '@cosyncing/client-core';
 import { verifySignature } from '@cosyncing/crypto';
@@ -36,16 +36,33 @@ function address(edit: Extract<RouteEdit, { action: 'add' | 'proxy' }>, primary:
 const uncompressed: Dispatcher.DispatcherComposeInterceptor = dispatch => (options, handler) =>
   dispatch({ ...options, headers: Object.fromEntries(Object.entries(options.headers ?? {})
     .filter(([name]) => name.toLowerCase() !== 'sec-websocket-extensions')) }, handler);
-const directSockets = new Agent().compose(uncompressed);
+
+// Undici frees a connection one turn after its response. Without that turn the
+// next request finds it busy and opens another.
+const settled: Dispatcher.DispatcherComposeInterceptor = dispatch => (options, handler) => {
+  setImmediate(() => dispatch(options, handler));
+  return true;
+};
+
+// A new connection takes several round trips, which over a relay is seconds. Keep
+// one for longer than the workspace waits between two reads of the session list,
+// and shorter than a broker does (4 minutes).
+const idle = { keepAliveTimeout: 60000 };
+const pools = new Set<() => void>();
+// After sleep or on another network an open connection may be dead without a sign.
+export function recheckConnections() {
+  recheckStreams();
+  for (const reopen of pools) reopen();
+}
 
 function proxyAgent(uri: string, authorization?: string) {
   if (uri.startsWith('socks5:') && authorization) {
     const auth = Buffer.from(authorization.slice(6), 'base64').toString();
     const split = auth.indexOf(':');
-    const options = { uri, username: auth.slice(0, split), password: auth.slice(split + 1) };
+    const options = { ...idle, uri, username: auth.slice(0, split), password: auth.slice(split + 1) };
     return new ProxyAgent(options);
   }
-  return new ProxyAgent({ uri, token: authorization });
+  return new ProxyAgent({ ...idle, uri, token: authorization });
 }
 
 // Check the public, scan-independent endpoint on a fresh connection through
@@ -60,20 +77,35 @@ async function healthy({ origin, proxy, authorization }: Connection, lifetime: A
   finally { void dispatcher.destroy(); }
 }
 
-// The dispatcher belongs to one address. Proxy authorization is only used for
-// the CONNECT tunnel. It must never enter broker headers or renderer storage.
+// The dispatcher belongs to one address, for its requests and its sockets: a
+// session starts on the connection that its ticket used. Proxy authorization is
+// only used for the CONNECT tunnel. It must never enter broker headers or
+// renderer storage.
 function transport({ origin, proxy, authorization }: Connection, lifetime: AbortSignal, invalidate: (failed: boolean) => Promise<void>,
   retired?: AbortSignal): Endpoint {
-  const dispatcher = proxy ? proxyAgent(proxy, authorization) : undefined;
-  const sockets = dispatcher?.compose(uncompressed) ?? directSockets;
-  if (dispatcher) lifetime.addEventListener('abort', () => { void dispatcher.destroy(); }, { once: true });
+  const open = () => proxy ? proxyAgent(proxy, authorization) : new Agent(idle);
+  let dispatcher = open();
+  // Requests under way may finish on the connections they have.
+  function reopen() {
+    const old = dispatcher;
+    dispatcher = open();
+    void old.close();
+  }
+  pools.add(reopen);
+  lifetime.addEventListener('abort', () => { pools.delete(reopen); void dispatcher.destroy(); }, { once: true });
+  const send = (path: string, init: RequestInit) => fetch(origin + path, { ...init, dispatcher: dispatcher.compose(settled) } as RequestInit);
+  // A socket takes its connection along. Open the next one for the next session.
+  function refill() {
+    void send('/api/health', { redirect: 'error', credentials: 'omit', cache: 'no-store', signal: lifetime })
+      .then(response => response.arrayBuffer()).catch(() => {});
+  }
   return {
     origin, retired, disconnected: () => invalidate(false), unreachable: () => invalidate(true),
     async fetch(path, init) {
       lifetime.throwIfAborted();
-      const options = { ...init, dispatcher, signal: init.signal ? AbortSignal.any([lifetime, init.signal]) : lifetime };
+      const signal = init.signal ? AbortSignal.any([lifetime, init.signal]) : lifetime;
       try {
-        const response = await fetch(origin + path, options);
+        const response = await send(path, { ...init, signal });
         if (response.status >= 500) void invalidate(false);
         return response;
       } catch {
@@ -85,7 +117,7 @@ function transport({ origin, proxy, authorization }: Connection, lifetime: Abort
     socket(path) {
       lifetime.throwIfAborted();
       const url = origin.replace(/^http/, 'ws') + path;
-      const socket = openSocket(url, sockets, () => { void invalidate(true); });
+      const socket = openSocket(url, dispatcher.compose(settled, uncompressed), () => { void invalidate(true); }, refill);
       const close = () => socket.close();
       lifetime.addEventListener('abort', close, { once: true });
       socket.addEventListener('close', () => lifetime.removeEventListener('abort', close), { once: true });
@@ -264,8 +296,18 @@ export class Routes {
     const { policy } = this.access;
     if (!policy) return this.endpoint(this.access);
     if (this.checking) await this.checking;
-    if (this.active && Date.now() < this.until) return this.active;
-    return this.pending ??= this.recover(policy).finally(() => { this.pending = undefined; });
+    const left = this.until - Date.now();
+    if (!this.active || left <= 0) return this.renew(policy);
+    // Nobody has to wait for a check that is renewed before it runs out. Whoever
+    // asks now goes first and gets the open connection.
+    if (left < 20000) setImmediate(() => { void this.renew(policy).catch(() => {}); });
+    return this.active;
+  }
+  private renew(policy: Policy) {
+    return this.pending ??= this.recover(policy).catch(error => {
+      this.until = 0;
+      throw error;
+    }).finally(() => { this.pending = undefined; });
   }
   destroy() { this.lifetime.abort(); }
   private status(): RouteStatus {

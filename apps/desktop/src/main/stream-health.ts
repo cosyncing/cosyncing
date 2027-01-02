@@ -16,7 +16,7 @@ export function recheckStreams() {
   for (const stream of streams.values()) stream.check();
 }
 
-export function openSocket(url: string, dispatcher: Dispatcher, suspect: () => void) {
+export function openSocket(url: string, dispatcher: Dispatcher, suspect: () => void, taken: () => void) {
   // A blackholed peer never completes a WebSocket close handshake. Keep
   // just this upgraded stream so we can release it without closing the pool.
   let connection: Duplex | undefined;
@@ -25,6 +25,7 @@ export function openSocket(url: string, dispatcher: Dispatcher, suspect: () => v
     handler.onRequestUpgrade = (controller, status, headers, stream) => {
       connection = stream;
       upgrade?.(controller, status, headers, stream);
+      taken();
     };
     return dispatch(options, handler);
   }) });
