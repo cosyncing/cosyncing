@@ -351,7 +351,6 @@ class EndpointResolver {
     int minimumBrokerRevision = cosyncingClientMinimumBrokerRevision,
     String contractSurfaceHash = cosyncingClientContractSurfaceHash,
     String? wsAuthTicket,
-    bool legacyCredentialQuery = false,
   }) {
     final wsBase = _toWebSocketUrl(baseUrl);
     final path =
@@ -373,20 +372,6 @@ class EndpointResolver {
       minimumBrokerRevision: minimumBrokerRevision,
       contractSurfaceHash: contractSurfaceHash,
     );
-    // Client-first rollout compatibility only. Current brokers reject these
-    // parameters; this branch is used after an old broker returns 404 for the
-    // ticket endpoint and can be removed after that broker is unsupported.
-    if (legacyCredentialQuery) {
-      if (peerToken != null && peerToken!.isNotEmpty) {
-        params['peerToken'] = peerToken!;
-      } else if (token != null && token!.isNotEmpty) {
-        params['token'] = token!;
-      }
-      if (clientProfileId != null) {
-        params['clientProfileId'] = clientProfileId!;
-        params['clientProfileIncarnation'] = clientProfileIncarnation!;
-      }
-    }
     return _appendQuery(path, params);
   }
 

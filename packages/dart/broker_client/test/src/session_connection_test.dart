@@ -46,6 +46,13 @@ final class _ImmediateEndedWebSocketAdapter extends FakeWebSocketAdapter {
   }
 }
 
+/// How a broker from before one-use tickets answers a request for one.
+DioException notFound(RequestOptions options) => DioException.badResponse(
+  statusCode: 404,
+  requestOptions: options,
+  response: Response<Object?>(requestOptions: options, statusCode: 404),
+);
+
 void main() {
   group('SessionConnection', () {
     late FakeWebSocketAdapter adapter;
@@ -174,30 +181,15 @@ void main() {
       );
 
       test(
-        'sessions share a client health probe but get distinct one-use tickets',
+        'sessions get distinct one-use tickets on their first request',
         () async {
           final dio = Dio();
           addTearDown(() => dio.close(force: true));
-          var probes = 0;
           var tickets = 0;
           RequestOptions? ticketRequest;
           dio.interceptors.add(
             InterceptorsWrapper(
               onRequest: (options, handler) {
-                if (options.path.endsWith('/api/health')) {
-                  probes++;
-                  handler.resolve(
-                    Response<Map<String, dynamic>>(
-                      requestOptions: options,
-                      statusCode: 200,
-                      data: {
-                        'ok': true,
-                        'contract': {'revision': 16},
-                      },
-                    ),
-                  );
-                  return;
-                }
                 ticketRequest = options;
                 tickets++;
                 handler.resolve(
@@ -241,9 +233,7 @@ void main() {
             open(resolver, 'second'),
           ]);
           await open(resolver, 'third');
-          expect(probes, 1);
           await open(client(), 'another-profile');
-          expect(probes, 2);
 
           expect(
             ticketRequest?.uri.toString(),
@@ -364,6 +354,7 @@ void main() {
               onRequest: (options, handler) {
                 if (options.path.endsWith('/api/ws-auth-tickets')) {
                   ticketRequests += 1;
+                  return handler.reject(notFound(options));
                 }
                 handler.resolve(
                   Response<Map<String, dynamic>>(
@@ -395,7 +386,7 @@ void main() {
 
           await legacy.connect();
 
-          expect(ticketRequests, 0);
+          expect(ticketRequests, 1);
           expect(socketUrls, 0);
           expect(legacy.lastConnectionError, isA<UnsupportedError>());
           expect(legacy.state, SessionConnectionState.reconnecting);
@@ -413,6 +404,7 @@ void main() {
               onRequest: (options, handler) {
                 if (options.path.endsWith('/api/ws-auth-tickets')) {
                   ticketRequests += 1;
+                  return handler.reject(notFound(options));
                 }
                 handler.resolve(
                   Response<Map<String, dynamic>>(
@@ -444,7 +436,7 @@ void main() {
 
           await unsupported.connect();
 
-          expect(ticketRequests, 0);
+          expect(ticketRequests, 1);
           expect(socketUrls, 0);
           expect(unsupported.lastConnectionError, isA<UnsupportedError>());
           expect(unsupported.state, SessionConnectionState.reconnecting);
@@ -477,6 +469,9 @@ void main() {
                   return;
                 }
                 ticketRequests += 1;
+                if (brokerRevision == 15) {
+                  return handler.reject(notFound(options));
+                }
                 handler.resolve(
                   Response<Map<String, dynamic>>(
                     requestOptions: options,
@@ -511,15 +506,15 @@ void main() {
 
           await upgrading.connect();
           expect(streamUrls, isEmpty);
-          expect(ticketRequests, 0);
+          expect(ticketRequests, 1);
           expect(upgrading.lastConnectionError, isA<UnsupportedError>());
 
           brokerRevision = 16;
           await Future<void>.delayed(const Duration(milliseconds: 1200));
           await flush();
 
-          expect(healthRequests, 2);
-          expect(ticketRequests, 1);
+          expect(healthRequests, 1);
+          expect(ticketRequests, 2);
           final upgradedQuery = Uri.parse(streamUrls.last).queryParameters;
           expect(upgradedQuery, {'wsAuthTicket': 'ticket-after-upgrade'});
           expect(streamUrls.last, isNot(contains('rollout-secret')));
@@ -601,10 +596,10 @@ void main() {
 
           brokerRevision = 15;
           adapters.single.simulateDisconnect();
-          await Future<void>.delayed(const Duration(milliseconds: 3400));
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
           await flush();
 
-          expect(healthRequests, 2);
+          expect(healthRequests, 1);
           expect(ticketRequests, 2);
           expect(streamUrls, hasLength(1));
           expect(rollingBack.lastConnectionError, isA<UnsupportedError>());

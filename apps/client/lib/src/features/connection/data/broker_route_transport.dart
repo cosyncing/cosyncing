@@ -92,7 +92,8 @@ final class BrokerRouteTransport {
 
   /// Invalidates the access binding after an authenticated 401.
   final void Function()? onAuthorizationRefused;
-  final Set<_OwnedHttpAdapter> _clients = {};
+  final Set<_RouteHttpAdapter> _clients = {};
+  late final _connections = platform.RouteConnections(context);
   final Set<_OwnedWebSocket> _sockets = {};
   final Set<void Function()> _retainedResources = {};
   var _retired = false;
@@ -133,21 +134,32 @@ final class BrokerRouteTransport {
   }
 
   /// Creates a scoped REST client; pinned transfers retain this generation.
-  Dio dio({void Function()? onUnauthorized, bool pinned = false}) {
+  ///
+  /// A [shared] client uses the connections that session sockets start on.
+  /// Closing it ends only its own requests.
+  Dio dio({
+    void Function()? onUnauthorized,
+    bool pinned = false,
+    bool shared = false,
+  }) {
     if (_retired) throw const BrokerRouteException('CONNECTION_RETIRED');
-    late final _OwnedHttpAdapter adapter;
+    late final _RouteHttpAdapter adapter;
     void Function()? release;
     var closed = false;
     bool usable() => !closed && (!_retired || (pinned && !_forceRetired));
-    adapter = _OwnedHttpAdapter(
-      () => httpOverride?.call() ?? platform.routeHttpAdapter(context),
-      () {
-        closed = true;
-        _clients.remove(adapter);
-        release?.call();
-        release = null;
-      },
-    );
+    void onClosed() {
+      closed = true;
+      _clients.remove(adapter);
+      release?.call();
+      release = null;
+    }
+
+    adapter = shared && httpOverride == null
+        ? _SharedHttpAdapter(() => _connections.http, onClosed)
+        : _OwnedHttpAdapter(
+            () => httpOverride?.call() ?? platform.routeHttpAdapter(context),
+            onClosed,
+          );
     final client = Dio(BaseOptions(followRedirects: false))
       ..httpClientAdapter = adapter;
     if (pinned) {
@@ -242,10 +254,10 @@ final class BrokerRouteTransport {
   /// Sequential readiness rounds reuse this generation's authenticated pool.
   Dio probeClient() => _probeClient ??= dio();
 
-  /// Pool for session health checks and one-use socket authorizations.
-  /// Headers and tickets stay request-local. Canceling a readiness probe
-  /// or disposing one session must leave sibling sessions' requests alive.
-  Dio sessionClient() => _sessionClient ??= dio();
+  /// Client for one-use socket authorizations. Headers and tickets stay
+  /// request-local. Canceling a readiness probe or disposing one session must
+  /// leave sibling sessions' requests alive.
+  Dio sessionClient() => _sessionClient ??= dio(shared: true);
 
   /// A canceled attempt must close its real pending sockets. Successful rounds
   /// leave their pool available for the next bounded latency sample.
@@ -261,7 +273,7 @@ final class BrokerRouteTransport {
     final session = Uri.parse(url).path.startsWith('/api/sessions/');
     late final _OwnedWebSocket socket;
     socket = _OwnedWebSocket(
-      socketOverride?.call(url) ?? platform.routeSocketAdapter(context, url),
+      socketOverride?.call(url) ?? _connections.socket(url),
       onCount: session ? onSessionCount : null,
       onFailure: session ? onTransportFailure : null,
       onMutation: session ? _mutationDelta : null,
@@ -295,6 +307,7 @@ final class BrokerRouteTransport {
     for (final client in [..._clients]) {
       client.reset();
     }
+    _connections.close();
     if (!sockets) return;
     for (final socket in [..._sockets]) {
       socket.drop();
@@ -340,6 +353,7 @@ final class BrokerRouteTransport {
     for (final socket in [..._sockets]) {
       unawaited(socket.close());
     }
+    _connections.close();
     _clients.clear();
     _sockets.clear();
     _probeClient = null;
@@ -347,7 +361,53 @@ final class BrokerRouteTransport {
   }
 }
 
-final class _OwnedHttpAdapter implements HttpClientAdapter {
+abstract interface class _RouteHttpAdapter implements HttpClientAdapter {
+  /// Fails the requests under way; later requests use new connections.
+  void reset();
+}
+
+/// One client on the connections it shares with others of its route.
+final class _SharedHttpAdapter implements _RouteHttpAdapter {
+  _SharedHttpAdapter(this._connections, this.onClosed);
+  final HttpClientAdapter Function() _connections;
+  final void Function() onClosed;
+  final _requests = <Completer<void>>{};
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? body,
+    Future<void>? cancel,
+  ) async {
+    final ended = Completer<void>();
+    void end() {
+      if (!ended.isCompleted) ended.complete();
+    }
+
+    unawaited(cancel?.then((_) => end(), onError: (Object _) => end()));
+    _requests.add(ended);
+    try {
+      return await _connections().fetch(options, body, ended.future);
+    } finally {
+      _requests.remove(ended);
+    }
+  }
+
+  @override
+  void reset() {
+    for (final request in [..._requests]) {
+      if (!request.isCompleted) request.complete();
+    }
+  }
+
+  @override
+  void close({bool force = false}) {
+    onClosed();
+    if (force) reset();
+  }
+}
+
+final class _OwnedHttpAdapter implements _RouteHttpAdapter {
   _OwnedHttpAdapter(this._create, this.onClosed) : _inner = _create();
   final HttpClientAdapter Function() _create;
   final void Function() onClosed;
@@ -359,7 +419,7 @@ final class _OwnedHttpAdapter implements HttpClientAdapter {
     Future<void>? cancel,
   ) => _inner.fetch(options, body, cancel);
 
-  /// Fails requests on the current pool; later requests use a new one.
+  @override
   void reset() {
     final old = _inner;
     _inner = _create();

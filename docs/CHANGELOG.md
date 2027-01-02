@@ -11,6 +11,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Changed
+
+- The phone app opens sessions with fewer trips to the server, which counts most when the
+  server is reached through a relay. It no longer asks for the server's version first,
+  and a session starts on the connection that the session list already holds open. With
+  270 ms per trip, the connection is up after 0.6 seconds instead of 1.7 to 1.9, and
+  after 1.1 instead of 2.0 when nothing was open.
+
 ### Fixed
 
 - Files sent to a Claude session that runs in a terminal were lost without a word, and a

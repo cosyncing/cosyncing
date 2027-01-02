@@ -611,6 +611,104 @@ void main() {
     },
     timeout: const Timeout(Duration(seconds: 90)),
   );
+
+  test(
+    'a session socket starts on the connection its requests used, and giving '
+    'up on one request leaves the others alone',
+    () async {
+      final server = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(() => server.close(force: true));
+      final seen = <({String path, int line})>[];
+      final held = <HttpRequest>[];
+      final arrived = StreamController<String>.broadcast();
+      server.listen((request) async {
+        final path = request.uri.path;
+        seen.add((path: path, line: request.connectionInfo!.remotePort));
+        arrived.add(path);
+        if (path.endsWith('/held')) return held.add(request);
+        if (path.endsWith('/stream')) {
+          final socket = await WebSocketTransformer.upgrade(request);
+          return socket.listen(socket.add).asFuture<void>();
+        }
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({'ok': true, 'wsAuthTicket': 'one-use'}),
+        );
+        await request.response.close();
+      });
+      final origin = Uri.parse('http://127.0.0.1:${server.port}');
+      final route = BrokerRouteTransport(
+        BrokerRouteContext(
+          profileId: 'fixture',
+          incarnation: 'one',
+          routeId: 'direct',
+          routeGeneration: 1,
+          networkGeneration: 1,
+          origin: origin,
+        ),
+      );
+      addTearDown(route.retire);
+      final list = route.dio(shared: true);
+      Future<void> get(Dio client, String path) =>
+          client.getUri<Object?>(origin.replace(path: path));
+
+      await get(list, '/api/sessions');
+      final session = SessionConnection(
+        resolver: EndpointResolver(baseUrl: '$origin', token: 'secret'),
+        tool: 'codex',
+        sessionId: 'one',
+        adapterFactory: route.socket,
+        dio: route.sessionClient(),
+      );
+      addTearDown(session.dispose);
+      await session.connect();
+      expect(session.state, SessionConnectionState.connected);
+      expect(seen.map((row) => row.path), [
+        '/api/sessions',
+        '/api/ws-auth-tickets',
+        '/api/sessions/codex/one/stream',
+      ]);
+      expect({for (final row in seen) row.line}, hasLength(1));
+
+      // The socket took that connection with it.
+      await get(list, '/api/sessions');
+      expect(seen.last.line, isNot(seen.first.line));
+
+      // A socket that is given up while the server still thinks about it, and
+      // a closed client, end only their own requests.
+      final waiting = expectLater(get(list, '/held'), throwsA(anything));
+      final sibling = get(route.sessionClient(), '/sibling/held');
+      while (held.length < 2) {
+        await arrived.stream.first;
+      }
+      final abandoned = route.socket(
+        origin.replace(scheme: 'ws', path: '/socket/held').toString(),
+      );
+      final givenUp = expectLater(abandoned.connect(), throwsA(anything));
+      await arrived.stream.firstWhere((path) => path == '/socket/held');
+      await abandoned.close();
+      await givenUp;
+      list.close(force: true);
+      await waiting;
+      held.singleWhere((r) => r.uri.path == '/sibling/held').response
+        ..headers.contentType = ContentType.json
+        ..write('{}');
+      await held
+          .singleWhere((r) => r.uri.path == '/sibling/held')
+          .response
+          .close();
+      await sibling;
+      expect(session.state, SessionConnectionState.connected);
+
+      // New requests after a reset connect anew; the socket stays.
+      final before = seen.last.line;
+      route.resetConnections(sockets: false);
+      await get(route.sessionClient(), '/api/sessions');
+      expect(seen.last.line, isNot(before));
+      expect(session.state, SessionConnectionState.connected);
+      await arrived.close();
+    },
+  );
 }
 
 /// Stands one local TLS listener in for a host's standard HTTPS port.

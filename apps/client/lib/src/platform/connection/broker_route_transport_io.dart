@@ -10,13 +10,53 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
 /// A lazy adapter with a pool owned by exactly one immutable context.
-HttpClientAdapter routeHttpAdapter(BrokerRouteContext context) {
+HttpClientAdapter routeHttpAdapter(BrokerRouteContext context) =>
+    _routeHttpAdapter(context, () => routeNativeHttpClient(context));
+
+HttpClientAdapter _routeHttpAdapter(
+  BrokerRouteContext context,
+  HttpClient Function() create,
+) {
   context.validatePath(native: true);
   return context.proxy == null
-      ? IOHttpClientAdapter(
-          createHttpClient: () => routeNativeHttpClient(context),
-        )
-      : _ProxyHttpClientAdapter(context);
+      ? IOHttpClientAdapter(createHttpClient: create)
+      : _ProxyHttpClientAdapter(create);
+}
+
+/// The open connections of one route, for its ordinary requests and sockets.
+///
+/// A new connection takes several round trips, which over a relay is seconds.
+/// A socket therefore starts on a connection that a request just used: its own
+/// authorization, which in turn used the one the session list keeps open.
+final class RouteConnections {
+  /// Nothing connects before the first request.
+  RouteConnections(this.context);
+
+  /// Where these connections go.
+  final BrokerRouteContext context;
+  HttpClient? _client;
+  HttpClientAdapter? _http;
+
+  /// Longer than the session list takes between two reads, and shorter than a
+  /// broker keeps an idle connection (4 minutes).
+  HttpClient _open() =>
+      _client ??= routeNativeHttpClient(context)
+        ..idleTimeout = const Duration(minutes: 1);
+
+  /// The requests' side. Nobody but [close] may close it.
+  HttpClientAdapter get http => _http ??= _routeHttpAdapter(context, _open);
+
+  /// A socket that leaves these connections once it is established.
+  WebSocketAdapter socket(String url) =>
+      _routeSocket(context, url, client: _open);
+
+  /// Ends every connection but established sockets. Later use opens new ones.
+  void close() {
+    _http?.close(force: true);
+    _client?.close(force: true);
+    _http = null;
+    _client = null;
+  }
 }
 
 final _proxyRequestZoneKey = Object();
@@ -25,8 +65,8 @@ final _proxyRequestZoneKey = Object();
 /// before that point. Carry cancellation into this request's connection factory
 /// without closing the route's other pooled connections.
 final class _ProxyHttpClientAdapter extends IOHttpClientAdapter {
-  _ProxyHttpClientAdapter(BrokerRouteContext context)
-    : super(createHttpClient: () => routeNativeHttpClient(context));
+  _ProxyHttpClientAdapter(HttpClient Function() create)
+    : super(createHttpClient: create);
 
   final _requests = <_PendingProxyConnections>{};
 
@@ -99,12 +139,25 @@ WebSocketAdapter routeSocketAdapter(
   String url, {
   Duration ping = const Duration(seconds: 20),
   Duration check = const Duration(seconds: 3),
+}) => _routeSocket(context, url, ping: ping, check: check);
+
+WebSocketAdapter _routeSocket(
+  BrokerRouteContext context,
+  String url, {
+  HttpClient Function()? client,
+  Duration ping = const Duration(seconds: 20),
+  Duration check = const Duration(seconds: 3),
 }) {
   final target = _withDefaultPort(url);
   context
     ..validatePath(native: true)
     ..requireDestination(Uri.parse(target));
-  return _RouteWebSocket(context, target, ping: ping, check: check);
+  return _RouteWebSocket(
+    target,
+    client ?? () => routeNativeHttpClient(context),
+    ping: ping,
+    check: check,
+  );
 }
 
 /// dart:io knows no default port for ws/wss: it rebuilds `wss://host/path` as
@@ -526,20 +579,45 @@ FutureOr<Object?> _decodeRouteFrame(String text) {
   return Isolate.run<Object?>(() => jsonDecode(text));
 }
 
+/// The one request a socket makes of a client it shares. Giving up on it must
+/// not close the connections of others, so only this request is ended.
+final class _UpgradeRequest implements HttpClient {
+  _UpgradeRequest(this._client);
+  final HttpClient _client;
+  HttpClientRequest? _request;
+  bool _aborted = false;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    final request = _request = await _client.openUrl(method, url);
+    if (_aborted) request.abort();
+    return request;
+  }
+
+  /// Without effect once the answer arrived.
+  void abort() {
+    _aborted = true;
+    _request?.abort();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 final class _RouteWebSocket
     implements WebSocketAdapter, WebSocketCloseDetails, WebSocketLivenessCheck {
   _RouteWebSocket(
-    this.context,
-    this.url, {
+    this.url,
+    this.client, {
     required this.ping,
     required this.check,
   });
-  final BrokerRouteContext context;
   final String url;
+  final HttpClient Function() client;
   final Duration ping;
   final Duration check;
   final _messages = StreamController<Object?>.broadcast();
-  HttpClient? _client;
+  _UpgradeRequest? _upgrade;
   WebSocket? _socket;
   StreamSubscription<Object?>? _subscription;
   Timer? _checking;
@@ -556,16 +634,22 @@ final class _RouteWebSocket
   @override
   Future<void> connect() async {
     if (_closed || _socket != null) return;
-    _client = routeNativeHttpClient(context);
+    final upgrade = _upgrade = _UpgradeRequest(client());
     try {
-      final socket = await WebSocket.connect(url, customClient: _client)
-          .timeout(
-            const Duration(seconds: 10),
-            onTimeout: () {
-              _client!.close(force: true);
-              throw const BrokerRouteException('WEBSOCKET_TIMEOUT');
-            },
+      final connecting = WebSocket.connect(url, customClient: upgrade);
+      final socket = await connecting.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () {
+          // One that is established at this very moment is not left open.
+          unawaited(
+            connecting.then<void>(
+              (late) => late.close(),
+              onError: (Object _) {},
+            ),
           );
+          throw const BrokerRouteException('WEBSOCKET_TIMEOUT');
+        },
+      );
       if (_closed) {
         await socket.close();
         return;
@@ -590,7 +674,7 @@ final class _RouteWebSocket
             onDone: () => unawaited(close()),
           );
     } on Object {
-      _client!.close(force: true);
+      upgrade.abort();
       rethrow;
     }
   }
@@ -632,7 +716,7 @@ final class _RouteWebSocket
     if (_closed) return;
     _closed = true;
     _checking?.cancel();
-    _client?.close(force: true);
+    if (_socket == null) _upgrade?.abort();
     await _subscription?.cancel();
     await _socket?.close();
     unawaited(_messages.close());
