@@ -15,8 +15,7 @@
  *   broker's queue can be full, the registration can have gone stale between the roster frame and
  *   the send, and both are the user's business.
  * - Steering is a DIFFERENT command from a prompt, and it is gated. A mid-turn `session.append`
- *   lands as an `isMeta` transcript row; until the app renders that row as steering, a steer is
- *   a message the user can send and then not see.
+ *   lands as a row of its own kind, which the mapper turns into the user's message at that place.
  * - A hold's card is not this connection's to answer. The broker's hold store owns the verdict
  *   and the socket reply carries it, so `respondPermission` here only closes a card the app
  *   already decided. It never invents a verdict.
@@ -45,8 +44,7 @@ import type {
   SlashCommand,
   Unsubscribe,
 } from '@cosyncing/adapter-api';
-import { STEERING_MESSAGE_EVENT } from '@cosyncing/adapter-api';
-import { CLAUDE_HELD_NOTE_KEY_PREFIX, ClaudeObserveConnection, withStagedFiles } from './implementation.ts';
+import { CLAUDE_MOD_NOTE_KEY_PREFIX, ClaudeObserveConnection, withStagedFiles } from './implementation.ts';
 import {
   claudeModCommandRefusal,
   type ClaudeModCardNote,
@@ -68,11 +66,8 @@ function remember<T>(entries: Map<string, T>, key: string, value: T): void {
 
 /** The native row id of a message the mod appended, or undefined for every other message. */
 function appendedRowId(message: AgentMessage): string | undefined {
-  if (message.type === 'event') {
-    return message.name === STEERING_MESSAGE_EVENT ? (message.payload as { key?: string } | undefined)?.key : undefined;
-  }
-  return message.type === 'user-message' && message.key?.startsWith(CLAUDE_HELD_NOTE_KEY_PREFIX)
-    ? message.key.slice(CLAUDE_HELD_NOTE_KEY_PREFIX.length) : undefined;
+  return message.type === 'user-message' && message.key?.startsWith(CLAUDE_MOD_NOTE_KEY_PREFIX)
+    ? message.key.slice(CLAUDE_MOD_NOTE_KEY_PREFIX.length) : undefined;
 }
 
 /** A permission or question the broker relayed from the engine, as it arrives for drawing. */
@@ -344,9 +339,7 @@ export class ClaudeModConnection implements SessionConnection {
         if (live && this.sends.size) remember(this.earlySteers, rowId, message);
         return message;
       }
-      return message.type === 'event'
-        ? { ...message, payload: { ...(message.payload as object), clientKey } }
-        : { ...message, clientKey } as AgentMessage;
+      return { ...message, clientKey } as AgentMessage;
     }
     if (message.type !== 'user-message' || !message.key || message.clientKey) return message;
     let clientKey = this.promptRows.get(message.key);

@@ -146,7 +146,7 @@ export type Snapshot = {
   runtime?: { turns?: number; agentMs?: number; totalMs?: number };
   sessionUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: number; inputIncludesCacheSubsets: boolean };
   run?: Extract<AgentMessage, { type: 'run-summary' }>; lastCompletedAt?: number;
-  outbox?: { id: string; text: string };
+  outbox?: { id: string; text: string; files: string[] };
   options?: Extract<Frame, { kind: 'options' }>;
   commands: Extract<Frame, { kind: 'commands' }>['commands'];
   draft?: Extract<Frame, { kind: 'draft' }>;
@@ -802,7 +802,8 @@ export class Conversation {
               prompt: this.tailMissing ? undefined : lastPrompt(this.value.rows) } } });
           if (event.name === 'stop' || event.name === 'interrupt') this.publish({ live: endTurn(this.value.live) });
         }
-        if (event.kind === 'prompt') this.publish({ outbox: { id, text: String(event.text ?? '') } });
+        if (event.kind === 'prompt') this.publish({ outbox: { id, text: String(event.text ?? ''),
+          files: Array.isArray(event.files) ? event.files.map((file: { name: string }) => file.name) : [] } });
       });
     } catch (error) {
       if (this.value.outbox?.id === id) this.publish({ outbox: undefined });

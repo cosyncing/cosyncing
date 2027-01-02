@@ -82,9 +82,10 @@ export class ClaudeHistoryStore {
     // 7: enqueues are overlays, and absorbed deliveries retain the original run.
     // 8: a prompt Claude queued for itself settles on its meta row; older indexes hold it waiting.
     // 9: messages sent through the mod into a running turn are rows; older indexes left them out.
-    if (this.get('schema') !== 9) {
+    // 10: those rows are user messages; an older index holds them as events.
+    if (this.get('schema') !== 10) {
       this.db.exec('DELETE FROM meta; DROP TABLE state; CREATE TABLE state (space TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(space,key)); DELETE FROM messages; DELETE FROM dependencies;');
-      this.set('schema', 9);
+      this.set('schema', 10);
     }
   }
 

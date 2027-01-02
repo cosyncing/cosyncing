@@ -21,7 +21,8 @@ String? conversationMessageText(AgentMessage message) => switch (message.type) {
 /// render inside the bubble, under the text, because they are the user's own
 /// material — rendering them as standalone artifact cards read as agent
 /// deliverables. A prompt that was only an attachment carries no text and then
-/// renders no body at all.
+/// renders no body at all. Files the server handed over by path are named in a
+/// note at the end of the text ([_splitFileNote]) and render as chips as well.
 class _ConversationUserBubble extends StatelessWidget {
   const _ConversationUserBubble({
     required this.message,
@@ -37,8 +38,20 @@ class _ConversationUserBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final queued = message.userMessageQueued;
-    final text = conversationMessageText(message) ?? '';
-    final hasBody = text.trim().isNotEmpty || attachments.isEmpty;
+    final sent = _splitFileNote(conversationMessageText(message) ?? '');
+    final drawn = {
+      for (final attachment in attachments)
+        SessionArtifactDescriptor.fromMessage(attachment)?.name,
+    };
+    final waiting = message.raw[kOptimisticFileNames];
+    final files = [
+      if (waiting is List<String>)
+        for (final name in waiting) (name: name, path: null),
+      for (final file in sent.files)
+        if (!drawn.contains(file.name)) file,
+    ];
+    final hasBody =
+        sent.body.trim().isNotEmpty || (attachments.isEmpty && files.isEmpty);
     return Align(
       alignment: Alignment.centerRight,
       child: Opacity(
@@ -63,7 +76,7 @@ class _ConversationUserBubble extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                 ],
-                if (hasBody) _MarkdownBody(source: text),
+                if (hasBody) _MarkdownBody(source: sent.body),
                 if (message.bodyTruncated)
                   const _BodyTruncatedNote(
                     key: Key('user-message-body-truncated'),
@@ -81,6 +94,18 @@ class _ConversationUserBubble extends StatelessWidget {
                       ),
                     ),
                   ),
+                for (final (index, file) in files.indexed)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      top: hasBody || attachments.isNotEmpty || index > 0
+                          ? 8
+                          : 0,
+                    ),
+                    child: _UserAttachmentChip(
+                      name: file.name,
+                      path: file.path,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -88,6 +113,32 @@ class _ConversationUserBubble extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The note a server adds to a prompt when it hands files over by path. The
+/// adapters do not agree on the dash or on the arrow.
+final _fileNote = RegExp(
+  r'\s*Attached file\(s\) [—-] read them from these paths:\n'
+  r'((?:- .+ (?:→|->) `[^`\n]+`\n?)+)$',
+);
+final _fileNoteRow = RegExp(
+  r'^- (.+?)(?: \([^()]*\))? (?:→|->) `([^`\n]+)`$',
+  multiLine: true,
+);
+
+/// A prompt's own words, apart from the files that note names.
+({String body, List<({String name, String? path})> files}) _splitFileNote(
+  String text,
+) {
+  final note = _fileNote.firstMatch(text);
+  if (note == null) return (body: text, files: const []);
+  return (
+    body: text.substring(0, note.start),
+    files: [
+      for (final row in _fileNoteRow.allMatches(note[1]!))
+        (name: row[1]!, path: row[2]!),
+    ],
+  );
 }
 
 /// Caps the bubble at 96% of a phone row and 88% of a wider one.
@@ -191,17 +242,24 @@ class _UserAttachmentView extends StatelessWidget {
 }
 
 /// Compact name/size chip for a non-image (or undecodable) user attachment.
+///
+/// With a [path] the name opens that file, where the server allows reading it.
 class _UserAttachmentChip extends StatelessWidget {
-  const _UserAttachmentChip({required this.name, this.size});
+  const _UserAttachmentChip({required this.name, this.size, this.path});
 
   final String name;
   final int? size;
+  final String? path;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = context.tokens;
     final l10n = AppLocalizations.of(context);
+    final nameStyle = theme.textTheme.bodySmall?.copyWith(
+      color: tokens.textPrimary,
+      fontWeight: FontWeight.w600,
+    );
     return DecoratedBox(
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest,
@@ -219,15 +277,21 @@ class _UserAttachmentChip extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Flexible(
-              child: Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: tokens.textPrimary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+              child: path == null
+                  ? Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: nameStyle,
+                    )
+                  : _TranscriptFileLink(
+                      reference: SessionFileReference(rawPath: path!),
+                      text: name,
+                      style: nameStyle,
+                      showGlyph: false,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
             ),
             if (size case final size?) ...[
               const SizedBox(width: 8),
@@ -487,12 +551,8 @@ class _ContextInjectionRow extends StatelessWidget {
   }
 }
 
-/// A message the user sent from the app into a turn that was already running.
-///
-/// It gets a row of its own. As a user bubble it would claim the text was typed
-/// at the terminal that runs the session, and as an ordinary event it would
-/// hide that the message arrived at all, which is what a reader of a long turn
-/// needs to know.
+/// A message the user sent from the app into a turn that was already running,
+/// as a server up to 0.19.0 reports it. Newer servers send a user message.
 ///
 /// The closed row shows the first line of what was sent. Opened, it shows the
 /// text whole and the route it came by.

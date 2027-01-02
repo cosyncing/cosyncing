@@ -223,6 +223,10 @@ extension _SessionDetailMessaging on SessionDetailController {
               SessionOptimisticPrompt(
                 clientMessageId: clientMessageId,
                 text: trimmedPrompt,
+                fileNames: [
+                  for (final staged in stagedAttachments)
+                    staged.attachment.name,
+                ],
                 sentAt: DateTime.now().millisecondsSinceEpoch,
                 queued: queued,
                 priorRun: run == null ? null : SessionPromptRun(run),
