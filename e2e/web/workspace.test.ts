@@ -185,7 +185,8 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.waitForFunction(() => (document.querySelector('[data-prompt]') as HTMLTextAreaElement)?.value === '');
         // The echo replaces the pending copy, and the agent's list of paths
         // shows as the file that was sent.
-        await pi.emit({ t: 'user', key: sent.messageKey, clientKey: sent.clientKey, text: sent.text });
+        // Claude and Codex write the arrow of that list as `->`.
+        await pi.emit({ t: 'user', key: sent.messageKey, clientKey: sent.clientKey, text: sent.text.replace('→', '->') });
         const prompt = page.locator('.mine').filter({ hasText: 'Please publish a draft' });
         await prompt.getByRole('button', { name: 'notes.txt' }).waitFor();
         await page.getByText('Sending…', { exact: true }).waitFor({ state: 'hidden' });

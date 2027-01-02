@@ -203,24 +203,22 @@ check(
   sent[1]?.command.op === 'steer',
   JSON.stringify(sent[1]?.command),
 );
-const steerEvents: { key?: string; clientKey?: string }[] = [];
-const unsubscribe = live.subscribe((m) => {
-  if (m.type === 'event' && m.name === 'steering.message') steerEvents.push(m.payload as { key?: string; clientKey?: string });
-});
+const steerRows: { steeringId?: string; clientKey?: string }[] = [];
+const unsubscribe = live.subscribe((m) => { if (m.type === 'user-message') steerRows.push(m); });
 const modSeat = live as ClaudeModConnection;
 const emitSteer = (key: string) => (modSeat as any).fanContent({
-  type: 'event', name: 'steering.message', payload: { text: 'and also this', key, source: 'cosyncing-claude' },
+  type: 'user-message', text: 'and also this', key: `note:${key}`, steeringId: key,
 });
 modSeat.noteSteerAppend(sent[1]!.command.requestId, 'row-2');
-check('a receipt alone creates no transcript event', steerEvents.length === 0);
+check('a receipt alone creates no row', steerRows.length === 0);
 emitSteer('row-2');
-check('a receipt binds the confirmed row to its client', steerEvents[0]?.clientKey === 'send-2');
+check('a receipt binds the confirmed row to its client', steerRows[0]?.clientKey === 'send-2');
 await live.sendPrompt({ text: 'and also this', clientMessageId: 'send-3' } as never);
 emitSteer('row-3');
 modSeat.noteSteerAppend(sent.at(-1)!.command.requestId, 'row-3');
 check('a late receipt restates the exact row even for identical prompts',
-  steerEvents[1]?.key === 'row-3' && !steerEvents[1].clientKey
-    && steerEvents[2]?.key === 'row-3' && steerEvents[2].clientKey === 'send-3');
+  steerRows[1]?.steeringId === 'row-3' && !steerRows[1].clientKey
+    && steerRows[2]?.steeringId === 'row-3' && steerRows[2].clientKey === 'send-3');
 unsubscribe();
 
 // A message Claude is still holding is a waiting row, and the same receipt names it.
@@ -251,16 +249,32 @@ check('synced prompts carry the id of the exact send, in order, and nothing else
     === 'older=,first=send-5,second=send-6,first=send-5,typed-in-the-terminal=', JSON.stringify(rows));
 stopRows();
 
+// The broker acknowledges whatever returns, so a send that did not go out has to throw: the app then
+// keeps the message and its files instead of showing them as sent.
+const refusalOf = (sending: Promise<void>) => sending.then(() => '', (error: Error) => error.message);
 const seen: { type?: string; name?: string; message?: string }[] = [];
 live.subscribe((m: { type?: string; name?: string; message?: string }) => seen.push(m));
 refuseNext = true;
-await live.sendPrompt({ text: 'this will not land' } as never);
-check(
-  'a refused command is said to the user rather than dropped',
-  seen.some((m) => m.type === 'error' && /everything cosyncing can queue/.test(String(m.message))),
-  JSON.stringify(seen),
-);
+const notQueued = await refusalOf(live.sendPrompt({ text: 'this will not land' } as never));
+check('a refused message is refused to the app, with the reason', /everything cosyncing can queue/.test(notQueued), notQueued);
 refuseNext = false;
+
+// Files: the terminal's Claude reads them by path, also when the message has no words.
+const inbox = join(workspace, '.cosyncing', 'inbox');
+mkdirSync(inbox, { recursive: true });
+const shot = { name: 'shot.png', mimeType: 'image/png', data: '', brokerPath: join(inbox, 'shot.png') };
+writeFileSync(shot.brokerPath, 'png');
+await live.sendPrompt({ text: '', files: [shot], clientMessageId: 'send-7' } as never);
+check('a file without words reaches the terminal', sent.at(-1)?.command.op === 'prompt'
+  && String(sent.at(-1)?.command.text).endsWith(`- shot.png (image/png) -> \`${shot.brokerPath}\``), JSON.stringify(sent.at(-1)));
+live.info.status = 'working';
+await live.sendPrompt({ text: 'look at this', files: [shot], clientMessageId: 'send-8' } as never);
+check('a file sent mid-turn goes with its words', sent.at(-1)?.command.op === 'steer'
+  && /^look at this\n\nAttached file/.test(String(sent.at(-1)?.command.text)), JSON.stringify(sent.at(-1)));
+live.info.status = 'idle';
+const beforeForeign = sent.length;
+const foreign = await refusalOf(live.sendPrompt({ text: 'and this', files: [{ ...shot, brokerPath: transcriptPath }] } as never));
+check('a file from outside the inbox is refused, words and all', /untrusted/.test(foreign) && sent.length === beforeForeign, foreign);
 
 
 let stopped = 0;
@@ -299,8 +313,8 @@ check(
 
 
 const beforeClose = sent.length;
-await live.sendPrompt({ text: '   ' } as never);
-check('an empty prompt queues nothing', sent.length === beforeClose, String(sent.length));
+const empty = await refusalOf(live.sendPrompt({ text: '   ' } as never));
+check('an empty prompt queues nothing and is not reported as sent', sent.length === beforeClose && empty !== '', String(sent.length));
 await live.close();
 
 // A live attach with nothing behind it fails OPEN to observe, rather than queueing into a hole.
@@ -352,9 +366,7 @@ check('CX2: the demotion adds no error row: the restated control says it',
 
 // A prompt sent after the loss must not be accepted and then vanish.
 const sentBefore = sent.length;
-let refused = '';
-dying.subscribe((m: Record<string, unknown>) => { if (m.type === 'error') refused = String(m.message); });
-await dying.sendPrompt({ text: 'is anyone there' } as never);
+const refused = await refusalOf(dying.sendPrompt({ text: 'is anyone there' } as never));
 check('a prompt after the mod is gone queues nothing', sent.length === sentBefore, String(sent.length - sentBefore));
 check('and it says so, rather than reporting a send', refused.includes('read-only'), refused.slice(0, 60));
 
@@ -468,13 +480,8 @@ const steerRow = {
 };
 mapped.push(...(mapLine(steerRow, callMeta, new Set()) as Record<string, unknown>[]));
 check('the mod’s row maps to one message', mapped.length === 1, JSON.stringify(mapped).slice(0, 160));
-check('the mod’s row is a named steering event', mapped[0]?.type === 'event' && mapped[0]?.name === 'steering.message', JSON.stringify(mapped[0]));
-check(
-  'the steering event carries the text and who sent it',
-  (mapped[0]?.payload as { text?: string; source?: string })?.text === 'use the other approach'
-    && (mapped[0]?.payload as { source?: string })?.source === 'cosyncing-claude',
-  JSON.stringify(mapped[0]?.payload),
-);
+check('the mod’s row is the user’s message inside the turn', mapped[0]?.type === 'user-message'
+  && mapped[0]?.text === 'use the other approach' && mapped[0]?.steeringId === steerRow.uuid, JSON.stringify(mapped[0]));
 
 const foreignMeta = mapLine(
   { type: 'user', isMeta: true, uuid: 'x1', message: { role: 'user', content: 'a system-injected string' } },
@@ -492,7 +499,7 @@ const sameShapeOtherPlugin = mapLine(
 ) as Record<string, unknown>[];
 check(
   'another plugin’s isMeta row is not claimed as steering',
-  !sameShapeOtherPlugin.some((m) => m.name === 'steering.message'),
+  !sameShapeOtherPlugin.some((m) => m.type === 'user-message'),
   JSON.stringify(sameShapeOtherPlugin).slice(0, 120),
 );
 
@@ -504,9 +511,9 @@ const noteRow = (extra: Record<string, unknown>, uuid = 'note-line', timestamp =
 const mapNotes = (...lines: unknown[]) => mapTranscript(lines as never[]) as Record<string, any>[];
 const delivered = mapNotes(noteRow({}));
 check(
-  'a delivered note is the same steering event, keyed by the row the append named',
-  delivered.length === 1 && delivered[0]?.name === 'steering.message'
-    && delivered[0]?.payload?.text === 'use the other approach' && delivered[0]?.payload?.key === 'note-1',
+  'a delivered note is the same message, named by the row the append answered',
+  delivered.length === 1 && delivered[0]?.type === 'user-message' && !delivered[0]?.queued
+    && delivered[0]?.text === 'use the other approach' && delivered[0]?.steeringId === 'note-1',
   JSON.stringify(delivered),
 );
 const held = noteRow({ content: [], heldContent: ['use the other approach'], sentAs: undefined }, 'held-line');

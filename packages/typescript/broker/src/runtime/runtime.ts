@@ -553,8 +553,8 @@ const CLAUDE_MOD_ENABLED =
   && process.env.COSYNCING_CLAUDE_MOD_OFF !== '1';
 /** Whether a Claude row may claim the `live` attach mode at all. */
 const CLAUDE_MOD_BRIDGE_ADVERTISED = CLAUDE_MOD_ENABLED && process.platform !== 'win32';
-/** Mid-turn steering. The transcript row it leaves is rendered as a steering row, so the app can
- *  show what the user sent; the switch stays so it can be withdrawn without a rebuild. */
+/** Mid-turn steering. The transcript row it leaves is mapped to the user's message at that place;
+ *  the switch stays so it can be withdrawn without a rebuild. */
 const CLAUDE_MOD_STEERING = process.env.COSYNCING_CLAUDE_STEER !== '0';
 
 /**

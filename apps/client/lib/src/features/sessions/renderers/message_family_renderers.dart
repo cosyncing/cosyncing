@@ -526,8 +526,7 @@ Widget _eventMessageRenderer(BuildContext context, AgentMessage message) {
   // unknown or future event still renders honestly rather than disappearing.
   //
   // Steering is checked before generic events because it carries the user's
-  // words through an unusual route. Its dedicated row shows that the message
-  // reached the agent without claiming it was typed at that terminal.
+  // words, from a server that does not yet send them as a user message.
   if (message.peerMessage != null) return _PeerMessageRow(message: message);
   if (message.steeringMessage != null) {
     return _SteeringRow(message: message);

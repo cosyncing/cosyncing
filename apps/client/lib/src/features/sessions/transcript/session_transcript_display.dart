@@ -1,6 +1,10 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/tool_display_mode.dart';
 
+/// The file names of a message that waits for its echo. Only this app writes
+/// the field; the echo names the files in its text.
+const kOptimisticFileNames = 'localFileNames';
+
 /// One projected row in the session transcript.
 sealed class SessionTranscriptDisplayEntry {
   const SessionTranscriptDisplayEntry({required this.sourceIndices});
