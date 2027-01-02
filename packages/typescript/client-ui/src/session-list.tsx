@@ -8,7 +8,7 @@ import { Busy } from './common';
 import { elapsed } from './counts';
 import type { Density } from './preferences';
 import { t, tr } from './i18n';
-import { span, type Criteria } from './filters';
+import { filtering, span, type Criteria } from './filters';
 import { moveTo, pinKey, projectPin, sessionPin, without } from './pins';
 
 import { fullTitle } from './moving';
@@ -147,10 +147,10 @@ export function filterRows(nodes: Map<string, RosterNode>, visibility: Visibilit
 export function groupRoster(nodes: Map<string, RosterNode>, visibility: Visibility, query: string, criteria: Criteria, pins: Pin[]) {
   const lower = query.trim().toLowerCase();
   const [start, end] = span(criteria);
-  const timed = start > 0 || end < Infinity;
+  const timed = start > 0 || end < Infinity, narrowed = filtering(criteria);
   const pinned = new Map<string, RosterNode[]>(pins.map(pin => [pinKey(pin), []]));
   const groups = new Map<string, RosterNode[]>();
-  const kept = new Set<RosterNode>();
+  const kept = new Set<RosterNode>(), matched = new Set<RosterNode>(), unfolded = new Set<RosterNode>();
   // The pin a session appears under: itself, a parent, or its project.
   function place(node: RosterNode) {
     let n = node;
@@ -160,12 +160,20 @@ export function groupRoster(nodes: Map<string, RosterNode>, visibility: Visibili
   for (const node of nodes.values()) {
     const { session: s, status } = node;
     // Pins stay whatever the filters say. Only typing narrows them.
-    if (!(pins.length && place(node))) {
+    if (narrowed && !(pins.length && place(node))) {
+      // A row is judged by what it shows. Of its subagents only those at work count, or those typed for.
+      if (node.parent && !node.active && !lower) continue;
       const at = s.updatedAt ?? s.createdAt ?? 0;
       if (criteria.status.length && !criteria.status.includes(status) || criteria.agent.length && !criteria.agent.includes(s.tool) || timed && !(at >= start && at < end)) continue;
     }
     if (lower && !finds(node, lower)) continue;
+    matched.add(node);
     for (let n: RosterNode | undefined = node; n && !kept.has(n); n = pinned.has(n.key) ? undefined : n.parent) kept.add(n);
+  }
+  // A list opens by itself for the subagents at work, and when typing names one or finds only the subagent.
+  for (const node of matched) {
+    const typed = lower && (!matched.has(node.parent!) || [node.session.title, node.session.id].some(name => name?.toLowerCase().includes(lower)));
+    if (node.active || typed) for (let n: RosterNode | undefined = node; n?.parent && !unfolded.has(n); n = n.parent) unfolded.add(n);
   }
   for (const node of nodes.values()) {
     const own = pinned.has(node.key);
@@ -184,18 +192,18 @@ export function groupRoster(nodes: Map<string, RosterNode>, visibility: Visibili
   }
   // A project without recent sessions stays, so a new one can start there.
   for (const pin of pins) if (lower && !pinned.get(pinKey(pin))!.length && !(pin.kind === 'project' && pin.path.toLowerCase().includes(lower))) pinned.delete(pinKey(pin));
-  return { groups, kept, pinned };
+  return { groups, kept, unfolded, pinned };
 }
 
-export function SessionList({ groups, kept, pinned, pins, pin, settled, heading, filter, folded, fold, selected, visible, open, menu, lift, settle, create, density, scale, loading, empty, unread }: {
-  groups: Map<string, RosterNode[]>; kept: Set<RosterNode>; pinned: Map<string, RosterNode[]>; pins: Pin[]; pin?(edit: (items: Pin[]) => Pin[]): void;
+export function SessionList({ groups, unfolded, pinned, pins, pin, settled, heading, filter, folded, fold, selected, visible, open, menu, lift, settle, create, density, scale, loading, empty, unread }: {
+  groups: Map<string, RosterNode[]>; unfolded: Set<RosterNode>; pinned: Map<string, RosterNode[]>; pins: Pin[]; pin?(edit: (items: Pin[]) => Pin[]): void;
   // Every session is known, so a pin that finds none has lost it.
   settled: boolean; heading: ReactNode;
   filter: string; folded: string[]; fold(keys: string[]): void; unread: Set<string>;
   selected?: string; visible: string[]; open(key: string, beside: boolean): void; menu(target: { key: string; folder?: string }, x: number, y: number): void;
   lift(e: DragEvent, key: string): void; settle(e: DragEvent): void; create?(path: string): void; density: Density; scale: number; loading: boolean; empty: string;
 }) {
-  // Subagents show while they work. Opening or closing the list by hand counts from then on.
+  // Subagents show while they work, and when typing finds them. Opening or closing the list by hand counts from then on.
   const [lists, setLists] = useState({ filter: '', open: new Map<string, boolean>() });
   const [now, tick] = useState(Date.now);
   // The pin being dragged, and the edge it would land on.
@@ -213,9 +221,9 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
     if (filter) narrow({ filter, paths }); else fold(paths);
   }
   // The lists closed during a search are open again after it, and the search opens those it needs.
-  const [found, setFound] = useState(lists);
-  const expanded = !filter ? lists.open : found.filter === filter ? found.open : nothing;
-  const expand = (open: Map<string, boolean>) => (filter ? setFound : setLists)({ filter, open });
+  const [filtered, setFiltered] = useState(lists);
+  const expanded = !filter ? lists.open : filtered.filter === filter ? filtered.open : nothing;
+  const expand = (open: Map<string, boolean>) => (filter ? setFiltered : setLists)({ filter, open });
   // A press that slips a few pixels becomes a drag, but was meant as a click.
   const grip = useRef({ x: 0, y: 0 });
   const slipped = (e: DragEvent) => e.dataTransfer.dropEffect === 'none' &&
@@ -247,7 +255,7 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
         const level = node.depth - base;
         if (level > depth) continue;
         depth = level;
-        if (level && !(expanded.get(node.parent!.key) ?? (filter ? kept.has(node) : node.active))) continue;
+        if (level && !(expanded.get(node.parent!.key) ?? unfolded.has(node))) continue;
         items.push({ key: node.key, node, depth: level, pin: level ? undefined : pin });
         depth++;
       }
@@ -273,7 +281,7 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
     for (const [path, group] of groups) folder(path, group);
     if (!groups.size && !loading && !(pinned.size && !filter)) items.push({ key: 'empty', note: empty });
     return items;
-  }, [groups, kept, pinned, pins, settled, shut, filter, expanded, loading, empty]);
+  }, [groups, unfolded, pinned, pins, settled, shut, filter, expanded, loading, empty]);
   const estimate = useCallback((row: Item) => {
     if ('section' in row) return 34;
     const child = 'depth' in row && row.depth > 0;
@@ -325,7 +333,7 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
     const { node: { session, key, status, children }, depth } = row;
     const own = children.filter(child => !pinned.has(child.key));
     const count = own.length;
-    const shown = expanded.get(key) ?? own.some(child => filter ? kept.has(child) : child.active);
+    const shown = expanded.get(key) ?? own.some(child => unfolded.has(child));
     const label = !count ? undefined : shown ? tr('sessionRosterHideChildren', { count }) : tr('sessionRosterShowChildren', { count });
     return <div className={'session-line' + (depth ? ' child' : row.pin ? ' top' : '') + (status === 'idle' ? ' idle' : '') + (selected === key ? ' selected' : visible.includes(key) ? ' visible' : '') + edge(row)}
       onContextMenu={e => { e.preventDefault(); menu({ key }, e.clientX, e.clientY); }} {...target(row)}

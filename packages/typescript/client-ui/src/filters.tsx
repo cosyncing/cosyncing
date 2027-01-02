@@ -5,18 +5,15 @@ import { AgentMark, StatusMark } from './session-list';
 import { useLens } from './glass';
 
 const day = 86400000;
-const spans = [['', 'Any time'], ['hour', 'Last hour'], ['today', 'Today'], ['yesterday', 'Yesterday'], ['3', 'Last 3 days'],
-  ['7', 'Last 7 days'], ['range', 'Choose dates']] as const;
+const spans = [['', 'Any time'], ['hour', 'Last hour'], ['1', 'Last 24 hours'], ['3', 'Last 3 days'], ['7', 'Last 7 days'],
+  ['range', 'Choose dates']] as const;
 export type Criteria = { status: string[]; agent: string[]; since: typeof spans[number][0]; from: string; to: string };
 export const noFilters: Criteria = { status: [], agent: [], since: '', from: '', to: '' };
 export const filtering = ({ status, agent, since, from, to }: Criteria) => !!(status.length || agent.length || (since === 'range' ? from || to : since));
 
-// Both ends in milliseconds. Days start at midnight here.
+// Both ends in milliseconds. Chosen dates start at midnight here.
 export function span({ since, from, to }: Criteria, now = Date.now()): [number, number] {
-  const midnight = (offset: number) => { const date = new Date(now); date.setHours(0, 0, 0, 0); date.setDate(date.getDate() + offset); return date.getTime(); };
   if (since === 'hour') return [now - 3600000, Infinity];
-  if (since === 'today') return [midnight(0), Infinity];
-  if (since === 'yesterday') return [midnight(-1), midnight(0)];
   if (since === 'range') {
     const end = to ? new Date(to + 'T00:00') : undefined;
     end?.setDate(end.getDate() + 1);
