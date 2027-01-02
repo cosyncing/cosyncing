@@ -7,9 +7,9 @@ import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMe
 import { elementScroll, observeElementOffset, useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowDownToLine, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, MonitorSmartphone, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
 import { CONTEXT_INJECTION_EVENT, PEER_MESSAGE_EVENT, STEERING_MESSAGE_EVENT, type AgentMessage, type ContextInjectionPayload,
-  type ModelOption, type PeerMessagePayload, type SteeringMessagePayload } from '@cosyncing/protocol';
+  type ModelOption, type PeerMessagePayload, type SessionInfo, type SteeringMessagePayload } from '@cosyncing/protocol';
 import type { Client, Outgoing } from '@cosyncing/broker-client';
-import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
+import { arrived, before, Conversation, errorText, newId, sessionKey, type Sent, type Snapshot, type Row, words } from '@cosyncing/client-core';
 import { measureInput, RichText, type Attachment } from './panels';
 import { copyMarkdown, markdownSource, selectionText } from './copy-markdown';
 import { fail as report } from './toasts';
@@ -778,22 +778,9 @@ export function sessionControls(state: Snapshot, conversation: Conversation, fai
   return { allowed, why, driveButton, stop, context, used, currentModel };
 }
 
-// A message whose answer never came, and the row it was sent after.
-type Sent = { text: string; last?: string };
-// Your own last message, as rows of a running turn can still change.
-const before = (rows: Row[]) => (rows.findLast(row => row.message.type === 'user-message') ?? rows.at(-1))?.key;
-function arrived(rows: Row[], { text, last }: Sent) {
-  const start = last === undefined ? 0 : rows.findIndex(row => row.key === last) + 1;
-  // Without that row the same words could be from long ago.
-  if (last !== undefined && !start) return false;
-  return rows.slice(start).some(({ message: m }) => {
-    const echo = m.type === 'user-message' ? m.text :
-      m.type === 'event' && m.name === STEERING_MESSAGE_EVENT ? (m.payload as SteeringMessagePayload | undefined)?.text : undefined;
-    return !!echo?.trimStart().startsWith(text.trim());
-  });
-}
-
-export function Composer({ account, conversation, client, state, quoted, dictate, desktop, schedule }: {
+export function Composer({ account, conversation, client, state, opening, last, quoted, dictate, desktop, schedule }: {
+  // Until the session is current again, show what it was and send nothing.
+  opening: boolean; last?: SessionInfo;
   desktop: boolean;
   dictate: import('@cosyncing/client-core').Host['dictate'];
   account: string; conversation: Conversation; state: Snapshot; client: Client; quoted?: { text: string }; schedule(): void;
@@ -822,7 +809,9 @@ export function Composer({ account, conversation, client, state, quoted, dictate
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pending = useRef(new Set<string>());
   const editing = useRef(!!text);
-  const { allowed, why, driveButton, stop, context, used, currentModel } = sessionControls(state, conversation, fail);
+  const info = state.session?.info ?? (opening ? last : undefined);
+  const { allowed, why, driveButton, stop, context, used, currentModel } =
+    sessionControls(opening ? { ...state, status: 'Connecting' } : state, conversation, fail, info);
   const rev = useRef(0);
   // What this device last agreed on with the server, and what it sent since.
   // While the server has one of these, newer text here is simply ahead and
@@ -996,7 +985,6 @@ export function Composer({ account, conversation, client, state, quoted, dictate
   // Keep the explicit selection visible even while its catalog reloads.
   const models = state.options?.models ?? [];
   const modes = state.options?.modes ?? [];
-  const info = state.session?.info;
   const running = info?.currentModel;
   const option = model ?? currentModel;
   const speeds = option?.serviceTiers ?? [];
@@ -1039,7 +1027,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     {/^\/\S*$/.test(text) && suggestions.length > 0 && <div className="slash">{suggestions.map(command =>
       <button key={command.name} onClick={() => { edit('/' + command.name + ' '); prompt.current?.focus(); }}>/{command.name}
         {command.description && <small className="truncate">{command.description}</small>}</button>)}</div>}
-    <textarea data-prompt ref={prompt} value={text} rows={1} placeholder={allowed ? t('Message the agent…') : tr('sessionComposerDraftHint')} aria-label={t('Message')}
+    <textarea data-prompt ref={prompt} value={text} rows={1} placeholder={allowed || opening ? t('Message the agent…') : tr('sessionComposerDraftHint')} aria-label={t('Message')}
       onPaste={e => { if (!busy && e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}
       onChange={e => { measureInput(e.timeStamp); edit(e.target.value); }} onKeyDown={e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing &&
@@ -1047,22 +1035,22 @@ export function Composer({ account, conversation, client, state, quoted, dictate
       }}/>
     <div className="bar"><input hidden multiple type="file" ref={picker} onChange={e => { attach(e.target.files); e.target.value = ''; }}/>
       <button title={t('Attach files')} disabled={busy || restoring} onClick={() => picker.current?.click()}><Paperclip/></button>
-      {allowed && <button title={t('Schedule message')} onClick={schedule}><CalendarClock/></button>}
+      {(allowed || opening) && <button title={t('Schedule message')} disabled={!allowed} onClick={schedule}><CalendarClock/></button>}
       <Dictation native={dictate} disabled={busy || !!conflict} fail={fail} append={value => {
         edit(current.current + (current.current && !/\s$/.test(current.current) ? ' ' : '') + value);
       }}/>
-      {allowed && <>
-      <Pick label={t('Agent mode')} name={t('Agent')} disabled={busy} value={info?.currentAgent ?? ''}
+      {(allowed || opening) && <>
+      <Pick label={t('Agent mode')} name={t('Agent')} disabled={busy || !allowed} value={info?.currentAgent ?? ''}
         options={state.options?.agents?.map(a => [a.name, a.name]) ?? []}
         change={agent => conversation.act({ kind: 'set-agent', agent }).catch(err => fail(errorText(err)))}/>
-      <Pick label={t('Permission mode')} name={info?.currentMode || t('Mode')} value={mode || (info?.currentMode ?? '')} chosen={mode}
+      <Pick label={t('Permission mode')} name={info?.currentMode || t('Mode')} value={mode || (info?.currentMode ?? '')} chosen={mode} disabled={!allowed}
         options={modes.map(m => [m.value, m.label])} change={mode => choose({ mode })}/>
-      {(models.length > 0 || model) && <Pick label={t('Model')} name={model?.label || running?.label || running?.modelID || info?.model || t('Model')}
+      {(models.length > 0 || model) && <Pick label={t('Model')} disabled={!allowed} name={model?.label || running?.label || running?.modelID || info?.model || t('Model')}
         value={String(option ? models.findIndex(m => m.providerID === option.providerID && m.modelID === option.modelID && m.variant === option.variant) : -1)}
         options={models.map((m, i) => [String(i), m.label])} change={i => choose({ model: models[+i], effort: '', speed: '' })}/>}
-      <Pick label={t('Effort')} name={t('Effort')} value={effort || (model ? '' : running?.reasoningEffort ?? '')}
+      <Pick label={t('Effort')} disabled={!allowed} name={t('Effort')} value={effort || (model ? '' : running?.reasoningEffort ?? '')}
         options={option?.reasoningEfforts?.map(e => [e.effort, e.label]) ?? []} change={effort => refine({ effort })}/>
-      {speeds.length > 0 && <Pick label={t('Speed')} name={t('Speed')}
+      {speeds.length > 0 && <Pick label={t('Speed')} disabled={!allowed} name={t('Speed')}
         value={speed || (model ? '' : info?.currentServiceTier ?? '')} options={[['default', tr('speedStandard')], ...speeds.map(s => [s.id, s.label] as [string, string])]}
         change={speed => refine({ speed })}/>}</>}
       <span className="spacer"/>
