@@ -13,6 +13,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- Files sent to a Claude session that runs in a terminal were lost without a word, and a
+  file sent without text stood in the app as an empty queued message. They now reach
+  Claude as in every other session. A message that could not be handed over is no longer
+  reported as sent.
 - In the phone app, the one-time card that offers notifications no longer stands on
   black, and it makes way while you type instead of leaving a gap under the message
   box.
