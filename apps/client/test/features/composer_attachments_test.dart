@@ -18,6 +18,7 @@ import '../support/feature/fake_attachments.dart';
 import '../support/feature/fake_broker.dart';
 import '../support/feature/roster_driver.dart';
 import '../support/feature/session_driver.dart';
+import '../support/feature/transcript_wire.dart';
 
 AgentInfo fileAgent({bool files = true}) =>
     fakeAgent(supportsNativeFileInput: files);
@@ -52,7 +53,11 @@ openWithFiles(
   return (app, studio, desk, picker);
 }
 
-Finder chip(String name) => find.text(name);
+/// A file waiting in the composer. The sent message names its files as well.
+Finder chip(String name) => inside(
+  find.byKey(const Key('session-detail-composer')),
+  find.text(name),
+);
 
 void main() {
   group('the file picker', () {
@@ -98,6 +103,7 @@ void main() {
         expect(files, hasLength(1));
         expect((files.single as Map)['name'], 'revised.txt');
         expect(chip('revised.txt'), findsOneWidget, reason: 'until the ACK');
+        expect(inside(app.transcriptView, find.text('revised.txt')), findsOne);
 
         desk.release(frame);
         await app.settle();

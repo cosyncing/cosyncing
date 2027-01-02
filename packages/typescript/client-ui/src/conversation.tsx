@@ -84,11 +84,11 @@ function FileCard({ file, open }: { file: Attachment; open: (file: Attachment) =
 }
 // Agents receive attached files as a list of paths after the prompt. Show the
 // files instead. Copy still returns the message as it was sent.
-const fileNote = /\s*Attached file\(s\) [—-] read them from these paths:\n((?:- .+ → `[^`\n]+`\n?)+)$/;
+const fileNote = /\s*Attached file\(s\) [—-] read them from these paths:\n((?:- .+ (?:→|->) `[^`\n]+`\n?)+)$/;
 function splitFiles(text: string) {
   const note = fileNote.exec(text);
   return { body: note ? text.slice(0, note.index) : text,
-    paths: note ? [...note[1]!.matchAll(/^- (.+?)(?: \([^()]*\))? → `([^`\n]+)`$/gm)].map(([, name, path]) => ({ name: name!, path: path! })) : [] };
+    paths: note ? [...note[1]!.matchAll(/^- (.+?)(?: \([^()]*\))? (?:→|->) `([^`\n]+)`$/gm)].map(([, name, path]) => ({ name: name!, path: path! })) : [] };
 }
 const TextMessage = memo(function TextMessage({ message, files, open, quote }: {
   message: AgentMessage; files?: Attachment[]; open: (file: Attachment) => void; quote: (text: string) => void;
@@ -715,7 +715,9 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
             className={'row' + (jump?.key === row.key ? ' target' : '')} style={{ transform: `translateY(${item.start}px)` }}>{body(row)}</div>;
         })}
       </div></Workspace.Provider>
-      {atEnd && state.outbox && !state.newer && <div className="paper"><article className="mine queued"><div className="bubble">{state.outbox.text}<small>{t('Sending…')}</small></div></article></div>}
+      {atEnd && state.outbox && !state.newer && <div className="paper"><article className="mine queued">
+        {state.outbox.files.length > 0 && <div className="sent-files">{state.outbox.files.map((name, i) => <span className="attachment" key={i}><Paperclip/><span className="truncate">{name}</span></span>)}</div>}
+        <div className="bubble">{state.outbox.text}<small>{t('Sending…')}</small></div></article></div>}
     </div>
     <HistoryBar id={id} bar={bar} go={go}/>
     <div className="rounds">
