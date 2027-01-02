@@ -1,5 +1,5 @@
 import { t, tr } from './i18n';
-import { clock, compactCount } from './counts';
+import { clock, compactCount, finishedAt, period } from './counts';
 import { ToolAction, ToolGroup, toolRows, type DisplayRow } from './tool-activity';
 import { StructuredValue } from './tool-output';
 import { useHeldLinks, Workspace, type FileReference } from './links';
@@ -148,13 +148,13 @@ function NamedEvent({ name, payload }: { name: string; payload: unknown }) {
 }
 function TurnFooter({ m }: { m: Extract<AgentMessage, { type: 'run-summary' }> }) {
   const runtime = m.totalRuntimeMs ?? (m.startedAt && m.completedAt ? m.completedAt - m.startedAt : undefined);
-  const at = m.completedAt && new Date(m.completedAt);
+  const at = m.completedAt;
   const tokens = m.tokens?.output;
-  return <small className={'run-summary ' + m.status}>{[
+  return <small className={'run-summary ' + m.status} title={at ? period(m.startedAt, at) : undefined}>{[
     m.status === 'error' ? t('Failed') : m.status === 'cancelled' ? t('Cancelled') : '',
     m.origin === 'background' && t('Background'),
     runtime !== undefined && tr('sessionTurnRanFor', { duration: clock(runtime) }),
-    at && tr('sessionTurnFinishedAt', { time: at.toLocaleTimeString(document.documentElement.lang, { hour: 'numeric', minute: '2-digit' }) }),
+    at && finishedAt(at),
     runtime === undefined && !at && m.status === 'done' && t('Done'),
   ].filter(Boolean).join(' · ')}{tokens !== undefined && m.status === 'done' && <> · <data value={tokens} title={tokens.toLocaleString(document.documentElement.lang)}>
     {compactCount(tokens, true)}</data> {t('tokens')}</>}</small>;

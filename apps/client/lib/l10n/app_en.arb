@@ -3766,30 +3766,6 @@
     }
   },
   "sessionRosterTimeNow": "Now",
-  "sessionRosterTimeMinutes": "{count}m",
-  "@sessionRosterTimeMinutes": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "sessionRosterTimeHours": "{count}h",
-  "@sessionRosterTimeHours": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "sessionRosterTimeDays": "{count}d",
-  "@sessionRosterTimeDays": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "sessionRosterJustNow": "just now",
   "sessionRosterMinutesAgo": "{count}m ago",
   "@sessionRosterMinutesAgo": {
@@ -4012,6 +3988,15 @@
     "description": "Second half of a turn's runtime footer.",
     "placeholders": {
       "time": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionTurnFinishedOn": "Finished {date}",
+  "@sessionTurnFinishedOn": {
+    "description": "sessionTurnFinishedAt for another day. The date comes with its time of day.",
+    "placeholders": {
+      "date": {
         "type": "String"
       }
     }

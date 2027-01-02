@@ -3,9 +3,9 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowUp, Check, ChevronRight, Copy, FileText, Square } from 'lucide-react';
 import type { Client, Outgoing } from '@cosyncing/broker-client';
 import type { SessionInfo } from '@cosyncing/protocol';
-import { errorText, type Conversation, type RosterNode, type Snapshot } from '@cosyncing/client-core';
+import { endedAt, errorText, type Conversation, type RosterNode, type Snapshot } from '@cosyncing/client-core';
 import { resolvedRequests, sessionControls, type Mode } from './conversation';
-import { Count, compactCount, elapsed } from './counts';
+import { Count, compactCount, elapsed, finishedAt, moment, period } from './counts';
 import { formatMessage, t, tr } from './i18n';
 import { useElapsed } from './live-band';
 import { ChangeCount, changedFiles, SessionActions } from './panels';
@@ -15,12 +15,6 @@ import { money } from './usage';
 function RunningTime({ start, measured, headline }: { start?: number; measured?: number; headline?: boolean }) {
   const duration = useElapsed(true, start, measured);
   return <span role="timer">{headline ? formatMessage('Working for {time}', { time: duration! }) : duration}</span>;
-}
-
-function timestamp(at: number) {
-  const date = new Date(at);
-  return date.toLocaleString(document.documentElement.lang, { hour: '2-digit', minute: '2-digit',
-    ...(date.toDateString() !== new Date().toDateString() && { month: 'short', day: 'numeric', year: 'numeric' }) });
 }
 
 function sum(values: (number | undefined)[]) {
@@ -81,17 +75,19 @@ function Subagents({ node, state, open }: { node?: RosterNode; state: Snapshot; 
   const live = state.status === 'Online';
   const activities = new Map(state.live.activities.filter(a => a.kind === 'subagent').map(a => [a.key, a]));
   const agents = (node?.children ?? []).map<{
-    key: string; title: string; linked: boolean; status: SessionInfo['status'] | 'failed'; start?: number; measured?: number;
+    key: string; title: string; linked: boolean; status: SessionInfo['status'] | 'failed'; start?: number; measured?: number; end?: number;
   }>(({ session, status, key }) => {
     // Not every agent names a subagent's session and its live entry alike.
     const activity = activities.get('agent:' + (session.nativeId ?? session.id)) ??
       [...activities.values()].find(a => a.title === session.title);
     if (activity) activities.delete(activity.key);
     return { key, title: session.title || session.id, linked: true, status,
-      start: activity?.startedAtMs ?? (activity?.elapsedMs == null ? session.createdAt : undefined), measured: activity?.elapsedMs };
+      start: activity?.startedAtMs ?? (activity?.elapsedMs == null ? session.createdAt : undefined), measured: activity?.elapsedMs,
+      // What is done was last active when it ended.
+      end: activity && endedAt(activity) || session.updatedAt };
   });
   for (const a of activities.values()) agents.push({ key: a.key, title: a.title, linked: false,
-    start: a.startedAtMs, measured: a.elapsedMs,
+    start: a.startedAtMs, measured: a.elapsedMs, end: endedAt(a),
     status: a.status === 'running' ? 'working' : a.status === 'error' ? 'failed' : 'idle' });
   if (!agents.length) return null;
   const priority = { working: 0, 'needs-input': 1, idle: 2, failed: 2 };
@@ -102,7 +98,7 @@ function Subagents({ node, state, open }: { node?: RosterNode; state: Snapshot; 
       const done = a.status === 'idle' || a.status === 'failed';
       const row = <>{a.status === 'idle' ? <Check/> : <span>{(live || done) && <StatusMark status={a.status}/>}</span>}
         <span className="truncate" title={a.title}>{a.title}</span>
-        <small>{done ? [t(a.status === 'failed' ? 'Failed' : 'Done'), a.measured != null && elapsed(a.measured)].filter(Boolean).join(' · ') :
+        <small title={done && a.end ? period(a.start, a.end) : undefined}>{done ? [t(a.status === 'failed' ? 'Failed' : 'Done'), a.end && moment(a.end, true), a.measured != null && elapsed(a.measured)].filter(Boolean).join(' · ') :
           live && a.status === 'working' && (a.start != null || a.measured != null) ?
             <RunningTime start={a.start} measured={a.measured}/> : null}</small></>;
       const className = 'status-row' + (done || !live ? ' quiet' : '');
@@ -164,7 +160,7 @@ export function StatusPanel({ client, conversation, session, state, waiting, nod
         stop ? <button className="outline" onClick={stop}><Square/>{t('Stop')}</button> :
         session?.status === 'idle' && enabled && drive?.state === 'driving' && drive.handoffAvailable !== false &&
           <button className="outline" onClick={() => { if (confirm(t('Hand control back to the terminal?'))) void act({ kind: 'handoff' }); }}>{t('Hand back to terminal')}</button>}
-      {reason ? <small>{reason}</small> : last ? <small>{tr('sessionTurnFinishedAt', { time: timestamp(last) })}</small> : null}
+      {reason ? <small>{reason}</small> : last ? <small>{finishedAt(last)}</small> : null}
     </section>
     {context && <section className="status-context">
       <header><h3>{tr('transcriptContextLabel')}</h3><small>{used === undefined ? <Count session value={context.used}/> :
@@ -197,7 +193,7 @@ export function StatusPanel({ client, conversation, session, state, waiting, nod
       <Setting label={t('Agent')} value={[conversation.ref.tool, session?.currentAgent].filter(Boolean).join(' · ')}/>
       <Setting label={t('Folder')} value={session?.cwd} copy/>
       <Setting label={tr('storageServer')} value={server}/>
-      {session?.createdAt != null && <Setting label={tr('sessionTurnTelemetryStartedLabel')} value={timestamp(session.createdAt)}/>}
+      {session?.createdAt != null && <Setting label={tr('sessionTurnTelemetryStartedLabel')} value={moment(session.createdAt)}/>}
       <Setting label={tr('sessionId')} value={node?.session.nativeId ?? session?.nativeId ?? conversation.ref.id} copy/>
       <Setting label={tr('sessionViewTerminal')} value={session?.terminalSyncHint?.command} copy/>
     </dl></section>

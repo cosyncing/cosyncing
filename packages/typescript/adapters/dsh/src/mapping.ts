@@ -954,7 +954,7 @@ function dshAgentActivityMessage(
     ...(pending.subtitle ? { subtitle: pending.subtitle } : {}),
     status,
     ...(elapsedMs !== undefined ? { elapsedMs } : {}),
-    ...(status === 'running' && pending.startedAt !== undefined ? { startedAtMs: pending.startedAt } : {}),
+    ...(pending.startedAt !== undefined ? { startedAtMs: pending.startedAt } : {}),
     agentsDone: status === 'running' ? 0 : 1,
     agentsTotal: 1,
   };

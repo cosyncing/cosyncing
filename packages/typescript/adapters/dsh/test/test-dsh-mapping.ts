@@ -1227,10 +1227,10 @@ function typesOf(messages: Array<{ type: string }>): string {
   });
   const fgDone = fgResult[1]!;
   check(
-    'the result closes the bar as done with elapsed from the parent tool wait',
+    'the result closes the bar as done with its start and the elapsed of the parent tool wait',
     fgResult.length === 2 && fgResult[0]!.type === 'tool-result'
       && fgDone.type === 'agent-activity' && fgDone.key === 'agent:sp-1'
-      && fgDone.status === 'done' && fgDone.elapsedMs === 800
+      && fgDone.status === 'done' && fgDone.startedAtMs === 1100 && fgDone.elapsedMs === 800
       && fgDone.agentsDone === 1 && fgDone.agentsTotal === 1,
     JSON.stringify(fgResult),
   );

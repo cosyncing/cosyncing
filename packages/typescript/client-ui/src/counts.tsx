@@ -1,3 +1,5 @@
+import { tr } from './i18n';
+
 // Use the same decimal units as the Flutter usage report and transcript.
 // Intl compact notation alone would switch units (e.g. to 万) with locale.
 const units = ['', 'K', 'M', 'B', 'T'];
@@ -44,4 +46,20 @@ export function elapsed(ms: number) {
     { style: 'unit', unit, unitDisplay: 'narrow', maximumFractionDigits: 1 });
   if (ms < 60000) return unit(ms / 1000, 'second');
   return [hours && unit(hours, 'hour'), minutes % 60 && unit(minutes % 60, 'minute')].filter(Boolean).join(' ');
+}
+
+// When something happened: the time today, the day as well before that, and the year once the day
+// alone could be mistaken. Short leaves only the day.
+export function moment(at: number, short = false) {
+  const date = new Date(at), now = new Date(), today = date.toDateString() === now.toDateString();
+  return date.toLocaleString(document.documentElement.lang, { ...((today || !short) && { hour: 'numeric', minute: '2-digit' }),
+    ...(!today && { month: 'short', day: 'numeric', ...(now.getTime() - at > 300 * 86400000 && { year: 'numeric' }) }) });
+}
+export const finishedAt = (at: number) => new Date(at).toDateString() === new Date().toDateString() ?
+  tr('sessionTurnFinishedAt', { time: moment(at) }) : tr('sessionTurnFinishedOn', { date: moment(at) });
+// Both ends to the second, for who points at a time.
+export function period(start: number | undefined, end: number) {
+  const exact = (at: number) => new Date(at).toLocaleString(document.documentElement.lang, { dateStyle: 'medium', timeStyle: 'medium' });
+  return [start !== undefined && tr('sessionTurnTelemetryStartedLabel') + ': ' + exact(start),
+    tr('sessionTurnTelemetryFinishedLabel') + ': ' + exact(end)].filter(Boolean).join('\n');
 }

@@ -511,7 +511,11 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('Ran for 4s'), findsOneWidget);
-      expect(find.textContaining('Finished at'), findsOneWidget);
+      // Another day, so the day stands with the time.
+      expect(
+        find.textContaining(RegExp('Finished Jul 23(, 2026)?, 10:15')),
+        findsOneWidget,
+      );
       // Status and run-summary frames never reach Chat as rows.
       expect(find.text('Run summary'), findsNothing);
       expect(app.visibleText, isNot(contains('rs-a2')));

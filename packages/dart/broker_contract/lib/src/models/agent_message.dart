@@ -2073,6 +2073,14 @@ final class AgentActivitySnapshot {
   /// Authoritative wall-clock start for client-side ticking.
   final int? startedAtMs;
 
+  /// When the work ended. Known only from what the agent measured, never from
+  /// when its report came in.
+  int? get endedAtMs => switch ((startedAtMs, elapsedMs)) {
+    (final start?, final elapsed?) when status != AgentActivityStatus.running =>
+      start + elapsed,
+    _ => null,
+  };
+
   /// Optional token totals.
   final AgentActivityTokens? tokens;
 

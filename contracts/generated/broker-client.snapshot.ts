@@ -1396,7 +1396,8 @@ export type AgentMessage =
       /** Wall-clock so far (ms); the UI formats it "2m 22s". */
       elapsedMs?: number;
       /** Epoch ms the work started — lets the UI keep ticking a running card's elapsed between
-       *  frames (a quiet agent inside a long tool call emits nothing for minutes). */
+       *  frames (a quiet agent inside a long tool call emits nothing for minutes). Sent with the
+       *  outcome as well: with `elapsedMs` it says when the work ended. */
       startedAtMs?: number;
       /** Token totals for the card chip (reuses {@link token-count}'s field names for formatter reuse). */
       tokens?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };

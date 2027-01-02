@@ -956,7 +956,7 @@ function kimiAgentActivityMessage(
     ...(pending.subtitle ? { subtitle: pending.subtitle } : {}),
     status,
     ...(elapsedMs !== undefined ? { elapsedMs } : {}),
-    ...(status === 'running' && pending.startedAt !== undefined ? { startedAtMs: pending.startedAt } : {}),
+    ...(pending.startedAt !== undefined ? { startedAtMs: pending.startedAt } : {}),
     agentsDone: status === 'running' ? 0 : 1,
     agentsTotal: 1,
   };
@@ -1054,7 +1054,7 @@ export function mapKimiBackgroundTask(raw: unknown): KimiBackgroundTaskRow | und
       ...(kind === 'command' && description && command ? { subtitle: command } : {}),
       status,
       ...(elapsedMs !== undefined ? { elapsedMs } : {}),
-      ...(running && startedAt !== undefined ? { startedAtMs: startedAt } : {}),
+      ...(startedAt !== undefined ? { startedAtMs: startedAt } : {}),
       ...(kind === 'subagent' ? { agentsDone: running ? 0 : 1, agentsTotal: 1 } : {}),
     },
   };
