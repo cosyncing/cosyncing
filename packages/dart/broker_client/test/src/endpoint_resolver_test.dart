@@ -426,26 +426,6 @@ void main() {
         );
       });
 
-      test(
-        'legacy credential query requires an explicit old-broker branch',
-        () {
-          final withToken = EndpointResolver(
-            baseUrl: 'https://old-broker.example.com',
-            token: 'rollout-token',
-          );
-          expect(
-            Uri.parse(
-              withToken.streamEndpoint(
-                'opencode',
-                'session-123',
-                legacyCredentialQuery: true,
-              ),
-            ).queryParameters['token'],
-            'rollout-token',
-          );
-        },
-      );
-
       test('includes mode query param', () {
         expect(
           resolver.streamEndpoint('opencode', 'session-123', mode: 'resume'),

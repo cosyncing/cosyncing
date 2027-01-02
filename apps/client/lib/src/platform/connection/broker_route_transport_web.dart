@@ -30,6 +30,28 @@ WebSocketAdapter routeSocketAdapter(BrokerRouteContext context, String url) {
   return FlutterWebSocketAdapter(url);
 }
 
+/// The browser owns the connections; a socket never starts on a request's.
+final class RouteConnections {
+  /// Nothing connects before the first request.
+  RouteConnections(this.context);
+
+  /// Where these connections go.
+  final BrokerRouteContext context;
+  HttpClientAdapter? _http;
+
+  /// The requests' side. Nobody but [close] may close it.
+  HttpClientAdapter get http => _http ??= routeHttpAdapter(context);
+
+  /// A socket of its own.
+  WebSocketAdapter socket(String url) => routeSocketAdapter(context, url);
+
+  /// Ends every request. Later ones start anew.
+  void close() {
+    _http?.close(force: true);
+    _http = null;
+  }
+}
+
 extension type _IterableHeaders(JSObject _) implements JSObject {
   external void forEach(JSFunction callback);
 }

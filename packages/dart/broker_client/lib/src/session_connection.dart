@@ -84,15 +84,6 @@ class SessionConnection {
   final Dio _dio;
   final Duration _authRequestTimeout;
   final bool _ownsDio;
-  bool _legacyCredentialQueryRequired = false;
-  Future<int>? _checkedTicketRevision;
-
-  // Restored tabs share a client. Only share the capability probe, never the
-  // one-use ticket. Resolver identity scopes it to this client, credential
-  // and route, even when two profiles have the same base URL.
-  static final _ticketProbes =
-      Expando<({Future<int> revision, Stopwatch age})>();
-  static const _probeLifetime = Duration(seconds: 30);
   Object? _lastConnectionError;
 
   /// Control mode for the attach (`resume` to Drive, `live` to join an
@@ -314,7 +305,6 @@ class SessionConnection {
       }
       if (gen != _generation) return;
       _lastConnectionError = e;
-      _invalidateWebSocketAuthCapabilityAfterConnectFailure();
       _onDisconnect(gen);
     }
   }
@@ -702,25 +692,9 @@ class SessionConnection {
       initialHistory: _initialHistory,
       artifactMode: _artifactMode,
     );
-    String? wsAuthTicket;
-    if (_resolver.hasCredential && _checkedTicketRevision == null) {
-      await _probeWebSocketAuthCapability();
-    }
-    if (_resolver.hasCredential && !_legacyCredentialQueryRequired) {
-      final response = await _dio
-          .post<Map<String, dynamic>>(
-            _resolver.wsAuthTicketEndpoint,
-            data: {'tool': _tool, 'sessionId': _sessionId, 'params': params},
-            options: Options(headers: _resolver.jsonHeaders),
-          )
-          .timeout(_authRequestTimeout);
-      wsAuthTicket = response.data?['wsAuthTicket'] as String?;
-      if (wsAuthTicket == null || wsAuthTicket.isEmpty) {
-        throw const FormatException(
-          'Broker did not return a WebSocket authorization ticket.',
-        );
-      }
-    }
+    final wsAuthTicket = _resolver.hasCredential
+        ? await _webSocketTicket(params)
+        : null;
     return _resolver.streamEndpoint(
       _tool,
       _sessionId,
@@ -732,35 +706,36 @@ class SessionConnection {
       initialHistory: _initialHistory,
       artifactMode: _artifactMode,
       wsAuthTicket: wsAuthTicket,
-      legacyCredentialQuery: _legacyCredentialQueryRequired,
     );
   }
 
-  Future<void> _probeWebSocketAuthCapability() async {
-    var probe = _ticketProbes[_resolver];
-    if (probe == null || probe.age.elapsed >= _probeLifetime) {
-      probe = (
-        revision: _readWebSocketAuthRevision(),
-        age: Stopwatch()..start(),
-      );
-      _ticketProbes[_resolver] = probe;
-    }
-    final revisionFuture = probe.revision;
+  /// A one-use authorization for the socket, on the first request: every round
+  /// trip before the socket is time the reader waits. Only without a ticket is
+  /// the broker asked what it is, which names a credential it refuses and a
+  /// revision this client no longer supports.
+  Future<String> _webSocketTicket(Map<String, String> params) async {
+    Exception failure = const FormatException(
+      'Broker did not return a WebSocket authorization ticket.',
+    );
     try {
-      final revision = await revisionFuture.timeout(_authRequestTimeout);
-      _legacyCredentialQueryRequired = revision == 15;
-      if (!_legacyCredentialQueryRequired) {
-        _checkedTicketRevision = revisionFuture;
-      }
-    } finally {
-      if (_checkedTicketRevision == null &&
-          identical(_ticketProbes[_resolver]?.revision, revisionFuture)) {
-        _ticketProbes[_resolver] = null;
-      }
+      final response = await _dio
+          .post<Map<String, dynamic>>(
+            _resolver.wsAuthTicketEndpoint,
+            data: {'tool': _tool, 'sessionId': _sessionId, 'params': params},
+            options: Options(headers: _resolver.jsonHeaders),
+          )
+          .timeout(_authRequestTimeout);
+      final ticket = response.data?['wsAuthTicket'];
+      if (ticket is String && ticket.isNotEmpty) return ticket;
+    } on DioException catch (error) {
+      if (error.response == null) rethrow;
+      failure = error;
     }
+    await _requireSupportedBroker().timeout(_authRequestTimeout);
+    throw failure;
   }
 
-  Future<int> _readWebSocketAuthRevision() async {
+  Future<void> _requireSupportedBroker() async {
     final health = await _dio.get<Map<String, dynamic>>(
       _resolver.healthEndpoint,
       options: Options(headers: _resolver.authHeaders),
@@ -789,16 +764,6 @@ class SessionConnection {
         '$cosyncingClientMinimumBrokerRevision.',
       );
     }
-    return revision;
-  }
-
-  void _invalidateWebSocketAuthCapabilityAfterConnectFailure() {
-    if (!_resolver.hasCredential) return;
-    // A late failure from one tab cannot invalidate a newer probe.
-    if (identical(_ticketProbes[_resolver]?.revision, _checkedTicketRevision)) {
-      _ticketProbes[_resolver] = null;
-    }
-    _checkedTicketRevision = null;
   }
 
   void _setState(SessionConnectionState s) {
@@ -1099,7 +1064,6 @@ class SessionConnection {
         }
         if (reconnectGen != _generation) return;
         _lastConnectionError = e;
-        _invalidateWebSocketAuthCapabilityAfterConnectFailure();
         _backoffMultiplier = (_backoffMultiplier * 2).clamp(
           1,
           _maxBackoff.inSeconds,

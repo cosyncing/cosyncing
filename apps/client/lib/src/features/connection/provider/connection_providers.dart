@@ -550,7 +550,7 @@ Future<BrokerClient> createBrokerClientForProfile(
         profile.incarnationId ??
         'created-${profile.createdAt.toUtc().microsecondsSinceEpoch}',
     dio:
-        route?.dio(onUnauthorized: reportUnauthorized) ??
+        route?.dio(onUnauthorized: reportUnauthorized, shared: true) ??
         brokerTransportDioReportingUnauthorized(
           transport,
           onUnauthorized: reportUnauthorized,
